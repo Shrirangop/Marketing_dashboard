@@ -1,9 +1,25 @@
+import fs from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import path from 'node:path';
 import dotenv from 'dotenv';
 import type { CopilotTurnRequest } from '../types/copilot';
 import { getCopilotServerStatus, handleCopilotTurn } from './copilotEndpoint';
 
-dotenv.config();
+export function loadServerEnv(): void {
+  const candidates = [
+    path.resolve(process.cwd(), '.env'),
+    path.resolve(process.cwd(), '.env.local'),
+    path.resolve(process.cwd(), '..', '.env'),
+    path.resolve(process.cwd(), '..', '.env.local'),
+  ];
+  for (const envPath of candidates) {
+    if (fs.existsSync(envPath)) {
+      dotenv.config({ path: envPath, override: false });
+    }
+  }
+}
+
+loadServerEnv();
 
 const MAX_BODY_BYTES = 512 * 1024; // 512 KB cap to prevent oversized payloads
 
@@ -48,11 +64,13 @@ export function createCopilotConnectMiddleware() {
     const urlPath = (req.url ?? '').split('?')[0];
 
     if (urlPath === '/api/copilot/status' && req.method === 'GET') {
+      loadServerEnv();
       sendJson(res, 200, getCopilotServerStatus());
       return;
     }
 
     if (urlPath === '/api/copilot/turn' && req.method === 'POST') {
+      loadServerEnv();
       try {
         const body = (await readJsonBody(req)) as CopilotTurnRequest;
         const result = await handleCopilotTurn(body);

@@ -1,10 +1,9 @@
-import dotenv from 'dotenv';
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createCopilotConnectMiddleware } from './src/server/copilotMiddleware';
+import { createCopilotConnectMiddleware, loadServerEnv } from './src/server/copilotMiddleware';
 
-dotenv.config();
+loadServerEnv();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

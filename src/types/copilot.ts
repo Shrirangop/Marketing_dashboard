@@ -137,6 +137,8 @@ export interface CopilotChatMessage {
   datasetName: string;
   provider?: CopilotProviderId;
   model?: string;
+  keySlot?: number;
+  fallbackUsed?: boolean;
   toolTraces?: CopilotToolCallTrace[];
   sources?: string[];
   taskDrafts?: CopilotTaskDraft[];
@@ -155,18 +157,24 @@ export interface CopilotServerStatus {
     gemini: boolean;
     groq: boolean;
   };
+  keyCounts?: {
+    groq: number;
+    gemini: number;
+  };
+  fallbackOrder?: CopilotProviderId[];
   models: CopilotModelOption[];
   message: string;
 }
 
 export interface CopilotTurnStep {
+  provider?: CopilotProviderId;
   modelTurnPayload: unknown;
   calls: { id: string; name: string; args: Record<string, unknown> }[];
   results: { id: string; name: string; response: Record<string, unknown> }[];
 }
 
 export interface CopilotTurnRequest {
-  provider?: CopilotProviderId;
+  provider?: CopilotProviderId | 'auto';
   model?: string;
   clientContext: CopilotClientContext;
   history: { role: 'user' | 'assistant'; content: string }[];
@@ -179,6 +187,8 @@ export type CopilotTurnResponse =
       kind: 'tool_calls';
       provider: CopilotProviderId;
       model: string;
+      keySlot?: number;
+      fallbackUsed?: boolean;
       calls: { id: string; name: string; args: Record<string, unknown> }[];
       modelTurnPayload: unknown;
     }
@@ -186,6 +196,8 @@ export type CopilotTurnResponse =
       kind: 'final';
       provider: CopilotProviderId;
       model: string;
+      keySlot?: number;
+      fallbackUsed?: boolean;
       answer: string;
     }
   | {

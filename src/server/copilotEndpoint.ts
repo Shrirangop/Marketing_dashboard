@@ -7,11 +7,14 @@ import {
   type CopilotServerStatus,
   type CopilotTurnRequest,
   type CopilotTurnResponse,
+  type CopilotTurnStep,
 } from '../types/copilot';
 
 export interface CopilotServerConfig {
   geminiApiKey?: string;
+  geminiApiKeys?: string[];
   groqApiKey?: string;
+  groqApiKeys?: string[];
   defaultProvider?: string;
   defaultModel?: string;
   allowCustomModelIds?: boolean;
@@ -19,6 +22,8 @@ export interface CopilotServerConfig {
 
 export interface CopilotEndpointDeps {
   config?: CopilotServerConfig;
+  nowMs?: () => number;
+  cooldownStore?: Map<string, number>;
   callGemini?: (params: {
     apiKey: string;
     model: string;
@@ -44,6 +49,11 @@ export interface CopilotEndpointDeps {
 
 const MAX_HISTORY_MESSAGES = 16;
 const MAX_TURN_STEPS = 8;
+const QUOTA_COOLDOWN_MS = 60_000; // 60s cooldown on 429/rate-limit
+const AUTH_COOLDOWN_MS = 300_000; // 5m cooldown on 401/403 auth errors
+
+// Process-wide cooldown store keyed by "<provider>:<1-based-slot>" (never stores raw API keys)
+const globalCooldownStore = new Map<string, number>();
 
 const FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
   {
@@ -287,39 +297,144 @@ const FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
   },
 ];
 
-function readServerConfig(override?: CopilotServerConfig): CopilotServerConfig {
+function isRealKey(val: string | undefined): val is string {
+  if (!val) return false;
+  const t = val.trim();
+  if (!t) return false;
+  if (t === 'MY_GEMINI_API_KEY' || t === 'MY_GROQ_API_KEY') return false;
+  return true;
+}
+
+function collectOrderedEnvKeys(
+  baseName: string,
+  pluralName: string,
+  explicitList?: string[],
+  explicitSingle?: string
+): string[] {
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+  const push = (candidate: string | undefined) => {
+    if (!isRealKey(candidate)) return;
+    const trimmed = candidate.trim();
+    if (!seen.has(trimmed)) {
+      seen.add(trimmed);
+      ordered.push(trimmed);
+    }
+  };
+
+  if (explicitList && explicitList.length > 0) {
+    for (const k of explicitList) push(k);
+    return ordered;
+  }
+  if (explicitSingle !== undefined) {
+    push(explicitSingle);
+    return ordered;
+  }
+
+  // Numbered env keys sorted numerically (e.g. GROQ_API_KEY_1, GROQ_API_KEY_2, ...)
+  const numberedPrefix = `${baseName}_`;
+  const numberedEntries = Object.entries(process.env)
+    .map(([envKey, envVal]) => {
+      if (!envKey.startsWith(numberedPrefix)) return null;
+      const suffix = envKey.slice(numberedPrefix.length);
+      if (!/^\d+$/.test(suffix)) return null;
+      return { index: Number(suffix), val: envVal };
+    })
+    .filter((x): x is { index: number; val: string | undefined } => x !== null)
+    .sort((a, b) => a.index - b.index);
+
+  for (const entry of numberedEntries) {
+    push(entry.val);
+  }
+
+  // Single unnumbered key
+  push(process.env[baseName]);
+
+  // Comma-separated plural key (e.g. GROQ_API_KEYS="k1,k2")
+  const pluralRaw = process.env[pluralName];
+  if (pluralRaw) {
+    for (const part of pluralRaw.split(',')) {
+      push(part);
+    }
+  }
+
+  return ordered;
+}
+
+interface ResolvedKeysConfig {
+  groqKeys: string[];
+  geminiKeys: string[];
+  defaultProvider: string;
+  defaultModel: string;
+}
+
+function resolveKeysConfig(override?: CopilotServerConfig): ResolvedKeysConfig {
+  const usesOverride = Boolean(
+    override &&
+      (override.geminiApiKey !== undefined ||
+        override.geminiApiKeys !== undefined ||
+        override.groqApiKey !== undefined ||
+        override.groqApiKeys !== undefined)
+  );
+
+  const groqKeys = usesOverride
+    ? collectOrderedEnvKeys('GROQ_API_KEY', 'GROQ_API_KEYS', override?.groqApiKeys, override?.groqApiKey)
+    : collectOrderedEnvKeys('GROQ_API_KEY', 'GROQ_API_KEYS');
+
+  const geminiKeys = usesOverride
+    ? collectOrderedEnvKeys(
+        'GEMINI_API_KEY',
+        'GEMINI_API_KEYS',
+        override?.geminiApiKeys,
+        override?.geminiApiKey
+      )
+    : collectOrderedEnvKeys('GEMINI_API_KEY', 'GEMINI_API_KEYS');
+
   return {
-    geminiApiKey: override?.geminiApiKey ?? process.env.GEMINI_API_KEY?.trim() ?? '',
-    groqApiKey: override?.groqApiKey ?? process.env.GROQ_API_KEY?.trim() ?? '',
+    groqKeys,
+    geminiKeys,
     defaultProvider: override?.defaultProvider ?? process.env.COPILOT_PROVIDER?.trim() ?? '',
     defaultModel: override?.defaultModel ?? process.env.COPILOT_MODEL?.trim() ?? '',
   };
 }
 
 export function getCopilotServerStatus(overrideConfig?: CopilotServerConfig): CopilotServerStatus {
-  const cfg = readServerConfig(overrideConfig);
-  const hasGemini = Boolean(cfg.geminiApiKey && cfg.geminiApiKey !== 'MY_GEMINI_API_KEY');
-  const hasGroq = Boolean(cfg.groqApiKey && cfg.groqApiKey !== 'MY_GROQ_API_KEY');
+  const cfg = resolveKeysConfig(overrideConfig);
+  const hasGroq = cfg.groqKeys.length > 0;
+  const hasGemini = cfg.geminiKeys.length > 0;
 
   const models = FREE_TIER_MODEL_CATALOG.filter((m) =>
-    m.provider === 'gemini' ? hasGemini : hasGroq
+    m.provider === 'groq' ? hasGroq : hasGemini
   );
 
+  // Priority: Groq first, then Gemini (unless COPILOT_PROVIDER explicitly selects gemini)
   let defaultProvider: CopilotProviderId | null = null;
   let defaultModel: string | null = null;
+  const fallbackOrder: CopilotProviderId[] = [];
 
-  if (cfg.defaultProvider === 'groq' && hasGroq) {
-    defaultProvider = 'groq';
-    defaultModel = cfg.defaultModel || 'openai/gpt-oss-120b';
-  } else if (hasGemini) {
+  if (cfg.defaultProvider === 'gemini' && hasGemini) {
     defaultProvider = 'gemini';
     defaultModel = cfg.defaultModel || 'gemini-3.8-flash';
+    fallbackOrder.push('gemini');
+    if (hasGroq) fallbackOrder.push('groq');
   } else if (hasGroq) {
     defaultProvider = 'groq';
     defaultModel = cfg.defaultModel || 'openai/gpt-oss-120b';
+    fallbackOrder.push('groq');
+    if (hasGemini) fallbackOrder.push('gemini');
+  } else if (hasGemini) {
+    defaultProvider = 'gemini';
+    defaultModel = cfg.defaultModel || 'gemini-3.8-flash';
+    fallbackOrder.push('gemini');
   }
 
   const available = Boolean(defaultProvider && defaultModel);
+
+  const summaryParts: string[] = [];
+  if (hasGroq) summaryParts.push(`Groq (${cfg.groqKeys.length} key${cfg.groqKeys.length > 1 ? 's' : ''})`);
+  if (hasGemini) {
+    summaryParts.push(`Gemini (${cfg.geminiKeys.length} key${cfg.geminiKeys.length > 1 ? 's' : ''})`);
+  }
 
   return {
     available,
@@ -329,10 +444,15 @@ export function getCopilotServerStatus(overrideConfig?: CopilotServerConfig): Co
       gemini: hasGemini,
       groq: hasGroq,
     },
+    keyCounts: {
+      groq: cfg.groqKeys.length,
+      gemini: cfg.geminiKeys.length,
+    },
+    fallbackOrder,
     models,
     message: available
-      ? `Connected via free-tier ${defaultProvider === 'gemini' ? 'Gemini Developer API' : 'Groq API'} (${defaultModel}).`
-      : 'No free-tier GenAI API key is configured on the server. Set GEMINI_API_KEY or GROQ_API_KEY in .env to enable live Copilot inference; all dashboard tabs remain fully functional.',
+      ? `Waterfall active (${summaryParts.join(' → ')}) · Free tier only.`
+      : 'No free-tier GenAI API key is configured on the server. Set GROQ_API_KEY_1..N or GEMINI_API_KEY_1..N in .env to enable live Copilot inference; all dashboard tabs remain fully functional.',
   };
 }
 
@@ -395,36 +515,204 @@ function buildGroqTools(): Record<string, unknown>[] {
   }));
 }
 
-function formatErrorResponse(err: unknown, provider: CopilotProviderId | null): CopilotTurnResponse {
+function classifyProviderError(err: unknown): {
+  code: string;
+  cooldownMs: number;
+  message: string;
+} {
   const msg = err instanceof Error ? err.message : String(err);
   const lower = msg.toLowerCase();
 
-  if (lower.includes('429') || lower.includes('quota') || lower.includes('rate limit') || lower.includes('resource_exhausted')) {
-    return {
-      kind: 'error',
-      code: 'QUOTA_EXHAUSTED',
-      message: `${
-        provider === 'groq' ? 'Groq' : 'Gemini'
-      } free-tier rate limit or quota was reached. Wait briefly and retry, or switch to another configured free-tier provider. No paid fallback was used.`,
-      retryable: true,
-    };
+  if (
+    lower.includes('429') ||
+    lower.includes('quota') ||
+    lower.includes('rate limit') ||
+    lower.includes('resource_exhausted') ||
+    lower.includes('too many requests')
+  ) {
+    return { code: 'QUOTA_EXHAUSTED', cooldownMs: QUOTA_COOLDOWN_MS, message: msg };
   }
-  if (lower.includes('401') || lower.includes('403') || lower.includes('api key') || lower.includes('unauthorized') || lower.includes('permission')) {
-    return {
-      kind: 'error',
-      code: 'AUTH_ERROR',
-      message: `${
-        provider === 'groq' ? 'Groq' : 'Gemini'
-      } API authentication failed on the server. Verify the server environment key and retry.`,
-      retryable: true,
-    };
+  if (
+    lower.includes('401') ||
+    lower.includes('403') ||
+    lower.includes('api key') ||
+    lower.includes('unauthorized') ||
+    lower.includes('permission') ||
+    lower.includes('invalid_api_key')
+  ) {
+    return { code: 'AUTH_ERROR', cooldownMs: AUTH_COOLDOWN_MS, message: msg };
   }
-  return {
-    kind: 'error',
-    code: 'PROVIDER_ERROR',
-    message: `Copilot request failed (${msg}). Existing dashboard, simulator, experiments, and tracker remain unaffected.`,
-    retryable: true,
-  };
+  return { code: 'PROVIDER_ERROR', cooldownMs: 15_000, message: msg };
+}
+
+function buildGeminiContents(
+  trimmedHistory: { role: 'user' | 'assistant'; content: string }[],
+  userMessage: string,
+  turnSteps: CopilotTurnStep[]
+): Content[] {
+  const contents: Content[] = trimmedHistory.map((m) => ({
+    role: m.role === 'assistant' ? 'model' : 'user',
+    parts: [{ text: m.content }],
+  }));
+  contents.push({
+    role: 'user',
+    parts: [{ text: userMessage.trim() }],
+  });
+
+  for (const step of turnSteps) {
+    // Use native modelTurnPayload when this step came from Gemini (preserves thoughtSignature)
+    const canReuseNative =
+      step.provider === 'gemini' ||
+      (!step.provider &&
+        step.modelTurnPayload &&
+        typeof step.modelTurnPayload === 'object' &&
+        'parts' in (step.modelTurnPayload as Record<string, unknown>));
+
+    if (canReuseNative && step.modelTurnPayload && typeof step.modelTurnPayload === 'object') {
+      contents.push(step.modelTurnPayload as Content);
+    } else if (Array.isArray(step.calls) && step.calls.length > 0) {
+      contents.push({
+        role: 'model',
+        parts: step.calls.map((c) => ({
+          functionCall: { id: c.id, name: c.name, args: c.args },
+        })),
+      });
+    }
+
+    if (Array.isArray(step.results) && step.results.length > 0) {
+      contents.push({
+        role: 'user',
+        parts: step.results.map((r) => ({
+          functionResponse: {
+            id: r.id,
+            name: r.name,
+            response: r.response,
+          },
+        })),
+      });
+    }
+  }
+
+  return contents;
+}
+
+function buildGroqMessages(
+  systemInstruction: string,
+  trimmedHistory: { role: 'user' | 'assistant'; content: string }[],
+  userMessage: string,
+  turnSteps: CopilotTurnStep[]
+): Record<string, unknown>[] {
+  const messages: Record<string, unknown>[] = [
+    { role: 'system', content: systemInstruction },
+    ...trimmedHistory.map((m) => ({ role: m.role, content: m.content })),
+    { role: 'user', content: userMessage.trim() },
+  ];
+
+  for (const step of turnSteps) {
+    const canReuseNative =
+      step.provider === 'groq' ||
+      (!step.provider &&
+        step.modelTurnPayload &&
+        typeof step.modelTurnPayload === 'object' &&
+        'tool_calls' in (step.modelTurnPayload as Record<string, unknown>));
+
+    if (canReuseNative && step.modelTurnPayload && typeof step.modelTurnPayload === 'object') {
+      messages.push(step.modelTurnPayload as Record<string, unknown>);
+    } else if (Array.isArray(step.calls) && step.calls.length > 0) {
+      messages.push({
+        role: 'assistant',
+        content: null,
+        tool_calls: step.calls.map((c) => ({
+          id: c.id,
+          type: 'function',
+          function: {
+            name: c.name,
+            arguments: JSON.stringify(c.args),
+          },
+        })),
+      });
+    }
+
+    for (const r of step.results ?? []) {
+      messages.push({
+        role: 'tool',
+        tool_call_id: r.id,
+        name: r.name,
+        content: JSON.stringify(r.response),
+      });
+    }
+  }
+
+  return messages;
+}
+
+interface WaterfallCandidate {
+  provider: CopilotProviderId;
+  model: string;
+  apiKey: string;
+  keySlot: number;
+  cooldownKey: string;
+}
+
+function buildWaterfallCandidates(params: {
+  requestedProvider?: CopilotProviderId | 'auto';
+  requestedModel?: string;
+  cfg: ResolvedKeysConfig;
+  now: number;
+  cooldowns: Map<string, number>;
+}): WaterfallCandidate[] {
+  const { requestedProvider, requestedModel, cfg, now, cooldowns } = params;
+
+  const geminiModels = ['gemini-3.8-flash', 'gemini-3.6-flash'];
+  const preferredGeminiModel =
+    requestedModel && geminiModels.includes(requestedModel) ? requestedModel : 'gemini-3.8-flash';
+
+  const groqModel =
+    requestedModel && requestedProvider === 'groq' ? requestedModel : 'openai/gpt-oss-120b';
+
+  // Priority order: Groq first, then Gemini (unless caller explicitly chose Gemini)
+  const providerOrder: CopilotProviderId[] =
+    requestedProvider === 'gemini'
+      ? ['gemini', 'groq']
+      : ['groq', 'gemini'];
+
+  const allCandidates: WaterfallCandidate[] = [];
+
+  for (const prov of providerOrder) {
+    if (prov === 'groq') {
+      cfg.groqKeys.forEach((apiKey, idx) => {
+        const keySlot = idx + 1;
+        allCandidates.push({
+          provider: 'groq',
+          model: groqModel,
+          apiKey,
+          keySlot,
+          cooldownKey: `groq:${keySlot}`,
+        });
+      });
+    } else {
+      cfg.geminiKeys.forEach((apiKey, idx) => {
+        const keySlot = idx + 1;
+        allCandidates.push({
+          provider: 'gemini',
+          model: preferredGeminiModel,
+          apiKey,
+          keySlot,
+          cooldownKey: `gemini:${keySlot}`,
+        });
+      });
+    }
+  }
+
+  // Try non-cooled-down candidates first, then cooled-down candidates as last-resort recovery
+  const active: WaterfallCandidate[] = [];
+  const cooled: WaterfallCandidate[] = [];
+  for (const c of allCandidates) {
+    const until = cooldowns.get(c.cooldownKey) ?? 0;
+    if (until > now) cooled.push(c);
+    else active.push(c);
+  }
+  return [...active, ...cooled];
 }
 
 export async function handleCopilotTurn(
@@ -453,23 +741,14 @@ export async function handleCopilotTurn(
     return {
       kind: 'error',
       code: 'TOOL_STEP_LIMIT',
-      message: 'Copilot reached the maximum bounded tool-call steps for a single question. Try narrowing the question and retry.',
+      message:
+        'Copilot reached the maximum bounded tool-call steps for a single question. Try narrowing the question and retry.',
       retryable: true,
     };
   }
 
   const status = getCopilotServerStatus(deps.config);
-  const cfg = readServerConfig(deps.config);
-
-  const requestedProvider = req.provider ?? status.defaultProvider;
-  const provider: CopilotProviderId | null =
-    requestedProvider === 'groq' && status.configuredProviders.groq
-      ? 'groq'
-      : requestedProvider === 'gemini' && status.configuredProviders.gemini
-      ? 'gemini'
-      : status.defaultProvider;
-
-  if (!provider) {
+  if (!status.available) {
     return {
       kind: 'error',
       code: 'NO_FREE_PROVIDER_CONFIGURED',
@@ -478,243 +757,256 @@ export async function handleCopilotTurn(
     };
   }
 
-  const allowedForProvider = FREE_TIER_MODEL_CATALOG.filter((m) => m.provider === provider);
-  const model =
-    req.model && allowedForProvider.some((m) => m.id === req.model)
-      ? req.model
-      : provider === status.defaultProvider && status.defaultModel
-      ? status.defaultModel
-      : allowedForProvider[0].id;
+  const cfg = resolveKeysConfig(deps.config);
+  const nowFn = deps.nowMs ?? (() => Date.now());
+  const cooldowns = deps.cooldownStore ?? globalCooldownStore;
+
+  const candidates = buildWaterfallCandidates({
+    requestedProvider: req.provider,
+    requestedModel: req.model,
+    cfg,
+    now: nowFn(),
+    cooldowns,
+  });
+
+  if (candidates.length === 0) {
+    return {
+      kind: 'error',
+      code: 'NO_FREE_PROVIDER_CONFIGURED',
+      message: status.message,
+      retryable: false,
+    };
+  }
 
   const systemInstruction = buildCopilotSystemPrompt(req.clientContext);
   const trimmedHistory = (Array.isArray(req.history) ? req.history : [])
     .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
     .slice(-MAX_HISTORY_MESSAGES);
 
-  try {
-    if (provider === 'gemini') {
-      const contents: Content[] = trimmedHistory.map((m) => ({
-        role: m.role === 'assistant' ? 'model' : 'user',
-        parts: [{ text: m.content }],
-      }));
-      contents.push({
-        role: 'user',
-        parts: [{ text: req.userMessage.trim() }],
+  const geminiCaller =
+    deps.callGemini ??
+    (async ({ apiKey, model: mdl, systemInstruction: sys, contents: cnts, functionDeclarations }) => {
+      const ai = new GoogleGenAI({ apiKey });
+      const response = await ai.models.generateContent({
+        model: mdl,
+        contents: cnts,
+        config: {
+          systemInstruction: sys,
+          temperature: 0.2,
+          tools: [{ functionDeclarations }],
+        },
       });
+      return {
+        text: response.text,
+        functionCalls: response.functionCalls,
+        candidateContent: response.candidates?.[0]?.content,
+      };
+    });
 
-      for (const step of turnSteps) {
-        if (step.modelTurnPayload && typeof step.modelTurnPayload === 'object') {
-          contents.push(step.modelTurnPayload as Content);
-        }
-        if (Array.isArray(step.results) && step.results.length > 0) {
-          contents.push({
-            role: 'user',
-            parts: step.results.map((r) => ({
-              functionResponse: {
-                id: r.id,
-                name: r.name,
-                response: r.response,
-              },
-            })),
-          });
-        }
+  const groqCaller =
+    deps.callGroq ??
+    (async ({ apiKey, model: mdl, messages: msgs, tools }) => {
+      const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model: mdl,
+          messages: msgs,
+          tools,
+          tool_choice: 'auto',
+          parallel_tool_calls: false,
+          temperature: 0.2,
+        }),
+      });
+      if (!resp.ok) {
+        const errText = await resp.text().catch(() => resp.statusText);
+        throw new Error(`Groq HTTP ${resp.status}: ${errText}`);
       }
-
-      const geminiCaller =
-        deps.callGemini ??
-        (async ({ apiKey, model: mdl, systemInstruction: sys, contents: cnts, functionDeclarations }) => {
-          const ai = new GoogleGenAI({ apiKey });
-          const response = await ai.models.generateContent({
-            model: mdl,
-            contents: cnts,
-            config: {
-              systemInstruction: sys,
-              temperature: 0.2,
-              tools: [{ functionDeclarations }],
-            },
-          });
-          return {
-            text: response.text,
-            functionCalls: response.functionCalls,
-            candidateContent: response.candidates?.[0]?.content,
+      const json = (await resp.json()) as {
+        choices?: {
+          message?: {
+            role?: string;
+            content?: string | null;
+            tool_calls?: { id: string; type: string; function: { name: string; arguments: string } }[];
           };
+        }[];
+      };
+      const msg = json.choices?.[0]?.message;
+      return {
+        content: msg?.content ?? null,
+        toolCalls: (msg?.tool_calls ?? []).map((tc) => ({
+          id: tc.id,
+          name: tc.function.name,
+          argumentsJson: tc.function.arguments || '{}',
+        })),
+        rawAssistantMessage: msg as Record<string, unknown> | undefined,
+      };
+    });
+
+  const failureReasons: string[] = [];
+  let lastCode = 'PROVIDER_ERROR';
+
+  for (let i = 0; i < candidates.length; i++) {
+    const cand = candidates[i];
+    const fallbackUsed = i > 0;
+
+    try {
+      if (cand.provider === 'gemini') {
+        const contents = buildGeminiContents(trimmedHistory, req.userMessage, turnSteps);
+        const res = await geminiCaller({
+          apiKey: cand.apiKey,
+          model: cand.model,
+          systemInstruction,
+          contents,
+          functionDeclarations: FUNCTION_DECLARATIONS,
         });
 
-      const res = await geminiCaller({
-        apiKey: cfg.geminiApiKey!,
-        model,
+        const calls = (res.functionCalls ?? [])
+          .filter((fc) => fc && typeof fc.name === 'string')
+          .map((fc, idx) => ({
+            id: fc.id || `call_${turnSteps.length}_${idx}`,
+            name: fc.name!,
+            args: (fc.args && typeof fc.args === 'object' ? fc.args : {}) as Record<string, unknown>,
+          }));
+
+        if (calls.length > 0) {
+          for (const c of calls) {
+            if (!ALLOWED_COPILOT_TOOLS.has(c.name as never)) {
+              return {
+                kind: 'error',
+                code: 'UNPERMITTED_TOOL',
+                message: `Model attempted an unpermitted tool call ("${c.name}"). Request blocked.`,
+                retryable: true,
+              };
+            }
+          }
+          cooldowns.delete(cand.cooldownKey);
+          return {
+            kind: 'tool_calls',
+            provider: cand.provider,
+            model: cand.model,
+            keySlot: cand.keySlot,
+            fallbackUsed,
+            calls,
+            modelTurnPayload: res.candidateContent ?? {
+              role: 'model',
+              parts: calls.map((c) => ({ functionCall: { id: c.id, name: c.name, args: c.args } })),
+            },
+          };
+        }
+
+        const answer = res.text?.trim() ?? '';
+        if (!answer) {
+          failureReasons.push(`gemini#${cand.keySlot}: empty response`);
+          lastCode = 'EMPTY_MODEL_RESPONSE';
+          continue;
+        }
+        cooldowns.delete(cand.cooldownKey);
+        return {
+          kind: 'final',
+          provider: cand.provider,
+          model: cand.model,
+          keySlot: cand.keySlot,
+          fallbackUsed,
+          answer,
+        };
+      }
+
+      // Groq candidate (sequential tool calling enforced via parallel_tool_calls: false)
+      const messages = buildGroqMessages(
         systemInstruction,
-        contents,
-        functionDeclarations: FUNCTION_DECLARATIONS,
+        trimmedHistory,
+        req.userMessage,
+        turnSteps
+      );
+      const groqRes = await groqCaller({
+        apiKey: cand.apiKey,
+        model: cand.model,
+        messages,
+        tools: buildGroqTools(),
       });
 
-      const calls = (res.functionCalls ?? [])
-        .filter((fc) => fc && typeof fc.name === 'string')
-        .map((fc, idx) => ({
-          id: fc.id || `call_${turnSteps.length}_${idx}`,
-          name: fc.name!,
-          args: (fc.args && typeof fc.args === 'object' ? fc.args : {}) as Record<string, unknown>,
-        }));
-
-      if (calls.length > 0) {
-        for (const c of calls) {
-          if (!ALLOWED_COPILOT_TOOLS.has(c.name as never)) {
+      if (groqRes.toolCalls && groqRes.toolCalls.length > 0) {
+        const parsedCalls: { id: string; name: string; args: Record<string, unknown> }[] = [];
+        let malformedArgs = false;
+        for (const tc of groqRes.toolCalls) {
+          if (!ALLOWED_COPILOT_TOOLS.has(tc.name as never)) {
             return {
               kind: 'error',
               code: 'UNPERMITTED_TOOL',
-              message: `Model attempted an unpermitted tool call ("${c.name}"). Request blocked.`,
+              message: `Model attempted an unpermitted tool call ("${tc.name}"). Request blocked.`,
               retryable: true,
             };
           }
+          try {
+            const raw = JSON.parse(tc.argumentsJson || '{}');
+            parsedCalls.push({
+              id: tc.id,
+              name: tc.name,
+              args: raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {},
+            });
+          } catch {
+            malformedArgs = true;
+            break;
+          }
         }
+        if (malformedArgs) {
+          failureReasons.push(`groq#${cand.keySlot}: malformed tool arguments`);
+          lastCode = 'INVALID_TOOL_ARGUMENTS';
+          continue;
+        }
+        cooldowns.delete(cand.cooldownKey);
         return {
           kind: 'tool_calls',
-          provider,
-          model,
-          calls,
-          modelTurnPayload: res.candidateContent ?? {
-            role: 'model',
-            parts: calls.map((c) => ({ functionCall: { id: c.id, name: c.name, args: c.args } })),
+          provider: cand.provider,
+          model: cand.model,
+          keySlot: cand.keySlot,
+          fallbackUsed,
+          calls: parsedCalls,
+          modelTurnPayload: groqRes.rawAssistantMessage ?? {
+            role: 'assistant',
+            content: null,
+            tool_calls: parsedCalls.map((c) => ({
+              id: c.id,
+              type: 'function',
+              function: { name: c.name, arguments: JSON.stringify(c.args) },
+            })),
           },
         };
       }
 
-      const answer = res.text?.trim() ?? '';
+      const answer = groqRes.content?.trim() ?? '';
       if (!answer) {
-        return {
-          kind: 'error',
-          code: 'EMPTY_MODEL_RESPONSE',
-          message: 'Model returned an empty response. Please retry.',
-          retryable: true,
-        };
+        failureReasons.push(`groq#${cand.keySlot}: empty response`);
+        lastCode = 'EMPTY_MODEL_RESPONSE';
+        continue;
       }
-      return { kind: 'final', provider, model, answer };
-    }
-
-    // Groq provider (sequential tool calling enforced via parallel_tool_calls: false)
-    const messages: Record<string, unknown>[] = [
-      { role: 'system', content: systemInstruction },
-      ...trimmedHistory.map((m) => ({ role: m.role, content: m.content })),
-      { role: 'user', content: req.userMessage.trim() },
-    ];
-
-    for (const step of turnSteps) {
-      if (step.modelTurnPayload && typeof step.modelTurnPayload === 'object') {
-        messages.push(step.modelTurnPayload as Record<string, unknown>);
-      }
-      for (const r of step.results ?? []) {
-        messages.push({
-          role: 'tool',
-          tool_call_id: r.id,
-          name: r.name,
-          content: JSON.stringify(r.response),
-        });
-      }
-    }
-
-    const groqCaller =
-      deps.callGroq ??
-      (async ({ apiKey, model: mdl, messages: msgs, tools }) => {
-        const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${apiKey}`,
-          },
-          body: JSON.stringify({
-            model: mdl,
-            messages: msgs,
-            tools,
-            tool_choice: 'auto',
-            parallel_tool_calls: false,
-            temperature: 0.2,
-          }),
-        });
-        if (!resp.ok) {
-          const errText = await resp.text().catch(() => resp.statusText);
-          throw new Error(`Groq HTTP ${resp.status}: ${errText}`);
-        }
-        const json = (await resp.json()) as {
-          choices?: {
-            message?: {
-              role?: string;
-              content?: string | null;
-              tool_calls?: { id: string; type: string; function: { name: string; arguments: string } }[];
-            };
-          }[];
-        };
-        const msg = json.choices?.[0]?.message;
-        return {
-          content: msg?.content ?? null,
-          toolCalls: (msg?.tool_calls ?? []).map((tc) => ({
-            id: tc.id,
-            name: tc.function.name,
-            argumentsJson: tc.function.arguments || '{}',
-          })),
-          rawAssistantMessage: msg as Record<string, unknown> | undefined,
-        };
-      });
-
-    const groqRes = await groqCaller({
-      apiKey: cfg.groqApiKey!,
-      model,
-      messages,
-      tools: buildGroqTools(),
-    });
-
-    if (groqRes.toolCalls && groqRes.toolCalls.length > 0) {
-      const parsedCalls: { id: string; name: string; args: Record<string, unknown> }[] = [];
-      for (const tc of groqRes.toolCalls) {
-        if (!ALLOWED_COPILOT_TOOLS.has(tc.name as never)) {
-          return {
-            kind: 'error',
-            code: 'UNPERMITTED_TOOL',
-            message: `Model attempted an unpermitted tool call ("${tc.name}"). Request blocked.`,
-            retryable: true,
-          };
-        }
-        let parsedArgs: Record<string, unknown> = {};
-        try {
-          const raw = JSON.parse(tc.argumentsJson || '{}');
-          parsedArgs = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
-        } catch {
-          return {
-            kind: 'error',
-            code: 'INVALID_TOOL_ARGUMENTS',
-            message: `Model produced malformed JSON arguments for tool "${tc.name}". Please retry.`,
-            retryable: true,
-          };
-        }
-        parsedCalls.push({ id: tc.id, name: tc.name, args: parsedArgs });
-      }
+      cooldowns.delete(cand.cooldownKey);
       return {
-        kind: 'tool_calls',
-        provider,
-        model,
-        calls: parsedCalls,
-        modelTurnPayload: groqRes.rawAssistantMessage ?? {
-          role: 'assistant',
-          content: null,
-          tool_calls: parsedCalls.map((c) => ({
-            id: c.id,
-            type: 'function',
-            function: { name: c.name, arguments: JSON.stringify(c.args) },
-          })),
-        },
+        kind: 'final',
+        provider: cand.provider,
+        model: cand.model,
+        keySlot: cand.keySlot,
+        fallbackUsed,
+        answer,
       };
+    } catch (err) {
+      const classified = classifyProviderError(err);
+      lastCode = classified.code;
+      cooldowns.set(cand.cooldownKey, nowFn() + classified.cooldownMs);
+      failureReasons.push(`${cand.provider}#${cand.keySlot} (${classified.code})`);
     }
-
-    const answer = groqRes.content?.trim() ?? '';
-    if (!answer) {
-      return {
-        kind: 'error',
-        code: 'EMPTY_MODEL_RESPONSE',
-        message: 'Model returned an empty response. Please retry.',
-        retryable: true,
-      };
-    }
-    return { kind: 'final', provider, model, answer };
-  } catch (err) {
-    return formatErrorResponse(err, provider);
   }
+
+  return {
+    kind: 'error',
+    code: lastCode === 'QUOTA_EXHAUSTED' ? 'ALL_KEYS_EXHAUSTED' : lastCode,
+    message: `All configured free-tier API keys in the waterfall failed or reached quota (${failureReasons.join(
+      ', '
+    )}). No paid fallback was used. Wait briefly and retry; dashboard, simulator, experiments, and tracker remain unaffected.`,
+    retryable: true,
+  };
 }
