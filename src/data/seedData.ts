@@ -1,8 +1,11 @@
 import type {
-  ChannelSeed,
+  BenchmarkDataset,
+  BudgetModelSettings,
+  ChannelBenchmark,
   ExecutionTask,
   Experiment,
-  LiftDriver,
+  OperationalAssumptions,
+  OperationalPreset,
   PersistedDashboardState,
 } from '../types/growth';
 
@@ -12,6 +15,11 @@ export const BUDGET_CONSTANTS = {
   OPERATIONAL_RESERVE: 5_000,
   PLAN_BASE_TARGET: 2_700,
   PLAN_STRETCH_TARGET: 3_000,
+  DEFAULT_HALO_PCT: 10,
+  HALO_ELASTICITY: 0.5,
+  HALO_SENSITIVITY_MAX_PCT: 25,
+  WALK_IN_SENSITIVITY_MIN: 75,
+  WALK_IN_SENSITIVITY_MAX: 175,
   HIST_TOTAL_SPEND: 274_000,
   HIST_VERIFIED_ATTENDEES: 2_050,
   HIST_REGISTERED_ATTENDEES: 1_925,
@@ -23,7 +31,7 @@ export const BUDGET_CONSTANTS = {
   HIST_CANCELLED: 183,
   HIST_WAITLISTED: 88,
   HIST_INTERESTED: 29,
-  PLAN_WALK_IN_ADJUSTMENT: 5,
+  HIST_GATE_LOSSES: 60,
 } as const;
 
 export const HISTORICAL_AUDIT = {
@@ -42,149 +50,233 @@ export const HISTORICAL_AUDIT = {
   },
 } as const;
 
-export const CHANNEL_SEEDS: ChannelSeed[] = [
+export const CHANNEL_BENCHMARKS: ChannelBenchmark[] = [
   {
     id: 'C01',
+    sourceKey: 'ambassadors',
     name: 'Campus Ambassadors',
     histSpend: 42_000,
+    histLeads: 720,
+    histRegistrations: 580,
+    histConfirmations: 520,
     histAttendees: 390,
-    histCpa: 108,
-    planSpend: 51_113,
-    projBaseAtt: 411,
-    guardrailLabel: '0.75x–2.0x',
-    strategy: 'optimize',
+    histGateLosses: 60,
+    histUnresolvedWaitlist: 18,
+    defaultElasticity: 0.80,
     minMultiplier: 0.75,
     maxMultiplier: 2.0,
-    elasticity: 0.72,
+    haloRole: 'recipient',
+    defaultLeadCap: 1_300,
+    strategy: 'optimize',
+    guardrailLabel: '0.75x–2.0x',
   },
   {
     id: 'C02',
+    sourceKey: 'paid_social',
     name: 'Paid Social',
     histSpend: 93_000,
+    histLeads: 650,
+    histRegistrations: 500,
+    histConfirmations: 445,
     histAttendees: 340,
-    histCpa: 274,
-    planSpend: 69_750,
-    projBaseAtt: 367,
-    guardrailLabel: '0.75x–2.0x (cap/bursts)',
-    strategy: 'cap/bursts',
+    histGateLosses: 0,
+    histUnresolvedWaitlist: 16,
+    defaultElasticity: 0.60,
     minMultiplier: 0.75,
     maxMultiplier: 2.0,
-    elasticity: 0.55,
+    haloRole: 'source',
+    defaultLeadCap: 1_100,
+    strategy: 'cap/bursts',
+    guardrailLabel: '0.75x–2.0x (cap/bursts)',
   },
   {
     id: 'C03',
+    sourceKey: 'creators',
     name: 'Creator Partners',
     histSpend: 59_000,
+    histLeads: 340,
+    histRegistrations: 260,
+    histConfirmations: 230,
     histAttendees: 175,
-    histCpa: 337,
-    planSpend: 44_250,
-    projBaseAtt: 183,
-    guardrailLabel: '0.75x–2.0x (cap/bursts)',
-    strategy: 'cap/bursts',
+    histGateLosses: 0,
+    histUnresolvedWaitlist: 8,
+    defaultElasticity: 0.75,
     minMultiplier: 0.75,
     maxMultiplier: 2.0,
-    elasticity: 0.52,
+    haloRole: 'source',
+    defaultLeadCap: 500,
+    strategy: 'cap/bursts',
+    guardrailLabel: '0.75x–2.0x (cap/bursts)',
   },
   {
     id: 'C04',
+    sourceKey: 'college_partners',
     name: 'College Partnerships',
     histSpend: 31_000,
+    histLeads: 670,
+    histRegistrations: 545,
+    histConfirmations: 490,
     histAttendees: 385,
-    histCpa: 81,
-    planSpend: 62_000,
-    projBaseAtt: 603,
-    guardrailLabel: '0.75x–2.0x (scale)',
-    strategy: 'scale',
+    histGateLosses: 0,
+    histUnresolvedWaitlist: 17,
+    defaultElasticity: 0.80,
     minMultiplier: 0.75,
     maxMultiplier: 2.0,
-    elasticity: 0.65,
+    haloRole: 'recipient',
+    defaultLeadCap: 1_000,
+    strategy: 'scale',
+    guardrailLabel: '0.75x–2.0x (scale)',
   },
   {
     id: 'C05',
+    sourceKey: 'referrals',
     name: 'Student Referrals',
     histSpend: 19_000,
+    histLeads: 475,
+    histRegistrations: 390,
+    histConfirmations: 350,
     histAttendees: 275,
-    histCpa: 69,
-    planSpend: 38_000,
-    projBaseAtt: 416,
-    guardrailLabel: '0.75x–2.0x (scale)',
-    strategy: 'scale',
+    histGateLosses: 0,
+    histUnresolvedWaitlist: 13,
+    defaultElasticity: 0.75,
     minMultiplier: 0.75,
     maxMultiplier: 2.0,
-    elasticity: 0.6,
+    haloRole: 'recipient',
+    defaultLeadCap: 800,
+    strategy: 'scale',
+    guardrailLabel: '0.75x–2.0x (scale)',
   },
   {
     id: 'C06',
+    sourceKey: 'organic',
     name: 'Organic Search',
     histSpend: 14_000,
+    histLeads: 345,
+    histRegistrations: 280,
+    histConfirmations: 250,
     histAttendees: 195,
-    histCpa: 72,
-    planSpend: 13_310,
-    projBaseAtt: 171,
-    guardrailLabel: '0.75x–2.0x (maintain)',
-    strategy: 'maintain',
+    histGateLosses: 0,
+    histUnresolvedWaitlist: 9,
+    defaultElasticity: 0.50,
     minMultiplier: 0.75,
     maxMultiplier: 2.0,
-    elasticity: 0.62,
+    haloRole: 'recipient',
+    defaultLeadCap: 400,
+    strategy: 'maintain',
+    guardrailLabel: '0.75x–2.0x (maintain)',
   },
   {
     id: 'C07',
+    sourceKey: 'community',
     name: 'Community Groups',
     histSpend: 16_000,
+    histLeads: 300,
+    histRegistrations: 245,
+    histConfirmations: 215,
     histAttendees: 165,
-    histCpa: 97,
-    planSpend: 16_577,
-    projBaseAtt: 152,
-    guardrailLabel: '0.75x–2.0x (maintain)',
-    strategy: 'maintain',
+    histGateLosses: 0,
+    histUnresolvedWaitlist: 7,
+    defaultElasticity: 0.70,
     minMultiplier: 0.75,
     maxMultiplier: 2.0,
-    elasticity: 0.65,
+    haloRole: 'recipient',
+    defaultLeadCap: 350,
+    strategy: 'maintain',
+    guardrailLabel: '0.75x–2.0x (maintain)',
   },
 ];
 
-export const OPERATIONAL_LIFT_DRIVERS: LiftDriver[] = [
-  {
-    id: 'LIFT-02',
-    label: 'Early Week-1 launch + unpaid volunteer ambassadors (20–35)',
-    attendees: 147,
-    category: 'operational',
-    provenance: 'Model/Assumed',
-    detail: 'Compounding top-of-funnel reach from launching college & referral drives in Week 1.',
-  },
-  {
-    id: 'LIFT-03',
-    label: 'Gate-entry & scanner verification fix',
-    attendees: 55,
-    category: 'operational',
-    provenance: 'Model/Assumed',
-    detail: 'Recovers 2025 barcode burst rejections (60 registrants lost in two 1-minute spikes).',
-  },
-  {
-    id: 'LIFT-04',
-    label: 'Waitlist hygiene (>7-day clearance)',
-    attendees: 51,
-    category: 'operational',
-    provenance: 'Model/Assumed',
-    detail: 'Weekly sweep converts aged waitlisted registrants before intent decays.',
-  },
-  {
-    id: 'LIFT-05',
-    label: 'Paid Social creative refresh & burst cadence',
-    attendees: 14,
-    category: 'operational',
-    provenance: 'Model/Assumed',
-    detail: 'Mitigates CTR fatigue across C02/C03 capped spend bursts.',
-  },
-  {
-    id: 'LIFT-06',
-    label: 'Walk-in / baseline adjustment',
-    attendees: 5,
-    category: 'baseline',
-    provenance: 'Model/Assumed',
-    detail: 'Conservative walk-in increment over 125 verified 2025 walk-ins.',
-  },
-];
+export const DEFAULT_BENCHMARK_DATASET: BenchmarkDataset = {
+  id: 'campusfest_2025_mumbai',
+  name: 'CampusFest 2025 → Mumbai 2026',
+  eventDates: HISTORICAL_AUDIT.eventDates,
+  channels: CHANNEL_BENCHMARKS,
+  histWalkIns: BUDGET_CONSTANTS.HIST_WALK_INS,
+  histUnknownAttribution: 0,
+  baseTarget: BUDGET_CONSTANTS.PLAN_BASE_TARGET,
+  stretchTarget: BUDGET_CONSTANTS.PLAN_STRETCH_TARGET,
+  defaultTotalBudget: BUDGET_CONSTANTS.TOTAL_PLAN_BUDGET,
+  defaultReserve: BUDGET_CONSTANTS.OPERATIONAL_RESERVE,
+  defaultHaloPct: BUDGET_CONSTANTS.DEFAULT_HALO_PCT,
+};
+
+export function createDefaultLeadCaps(
+  channels: ChannelBenchmark[] = CHANNEL_BENCHMARKS
+): Record<string, number | null> {
+  return channels.reduce<Record<string, number | null>>((acc, ch) => {
+    acc[ch.id] = ch.defaultLeadCap;
+    return acc;
+  }, {});
+}
+
+export function createDefaultElasticities(
+  channels: ChannelBenchmark[] = CHANNEL_BENCHMARKS
+): Record<string, number> {
+  return channels.reduce<Record<string, number>>((acc, ch) => {
+    acc[ch.id] = ch.defaultElasticity;
+    return acc;
+  }, {});
+}
+
+export function createOperationalPreset(
+  preset: Exclude<OperationalPreset, 'custom'>,
+  channels: ChannelBenchmark[] = CHANNEL_BENCHMARKS
+): OperationalAssumptions {
+  const isStretch = preset === 'stretch';
+  return {
+    preset,
+    creativeRefresh: {
+      enabled: true,
+      paidSocialUpliftPct: isStretch ? 10 : 5,
+    },
+    earlyLaunch: {
+      enabled: true,
+      registrationUpliftPct: isStretch ? 8 : 5,
+    },
+    volunteers: {
+      enabled: true,
+      activeCount: isStretch ? 35 : 20,
+      grossLeadsPerVolunteer: isStretch ? 18 : 12,
+      duplicateDeductionPct: isStretch ? 25 : 30,
+      registrationRatePct: 75,
+      confirmationRatePct: 90,
+      verifiedAttendanceRatePct: 85,
+    },
+    gateRecovery: {
+      enabled: true,
+      preventionRatePct: isStretch ? 100 : 80,
+    },
+    waitlistRecovery: {
+      enabled: true,
+      recoveryRatePct: isStretch ? 100 : 70,
+      eligibilityPct: 100,
+    },
+    walkIns: isStretch ? 175 : 125,
+    channelLeadCaps: createDefaultLeadCaps(channels),
+    enforceLeadCaps: true,
+    venueCapacity: null,
+    estimatedUniqueReach: isStretch ? 136_000 : 122_000,
+  };
+}
+
+export function createDefaultBudgetSettings(
+  dataset: BenchmarkDataset = DEFAULT_BENCHMARK_DATASET
+): BudgetModelSettings {
+  const lockedChannels: Record<string, boolean> = {};
+  for (const ch of dataset.channels) {
+    lockedChannels[ch.id] = false;
+  }
+  return {
+    mode: 'budget_led',
+    totalBudget: dataset.defaultTotalBudget,
+    reserve: dataset.defaultReserve,
+    haloPct: dataset.defaultHaloPct,
+    targetAttendance: dataset.baseTarget,
+    targetBasis: 'total_verified',
+    lockedChannels,
+    elasticities: createDefaultElasticities(dataset.channels),
+  };
+}
 
 export const INITIAL_EXPERIMENTS: Experiment[] = [
   {
@@ -288,17 +380,24 @@ export const INITIAL_TASKS: ExecutionTask[] = [
   },
 ];
 
-export function getInitialChannelBudgets(): Record<string, number> {
-  return CHANNEL_SEEDS.reduce<Record<string, number>>((acc, ch) => {
-    acc[ch.id] = ch.planSpend;
-    return acc;
-  }, {});
-}
+export const REFERENCE_OPTIMAL_BUDGETS: Record<string, number> = {
+  C01: 51_113,
+  C02: 69_750,
+  C03: 44_250,
+  C04: 62_000,
+  C05: 38_000,
+  C06: 13_310,
+  C07: 16_577,
+};
 
 export function createInitialState(): PersistedDashboardState {
+  const budgetSettings = createDefaultBudgetSettings(DEFAULT_BENCHMARK_DATASET);
+  const operationalAssumptions = createOperationalPreset('base', CHANNEL_BENCHMARKS);
   return {
     datasetMode: 'plan_2026',
-    channelBudgets: getInitialChannelBudgets(),
+    channelBudgets: { ...REFERENCE_OPTIMAL_BUDGETS },
+    budgetSettings,
+    operationalAssumptions,
     experiments: INITIAL_EXPERIMENTS.map((exp) => ({ ...exp })),
     tasks: INITIAL_TASKS.map((task) => ({ ...task })),
     capEnforcement: true,
