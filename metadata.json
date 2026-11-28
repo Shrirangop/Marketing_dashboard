@@ -1,0 +1,6 @@
+{
+  "name": "RISA Growth Command Center — CampusFest Mumbai",
+  "description": "Growth planning, budget simulation, experiment governance, and execution tracking dashboard for CampusFest Mumbai 2026 vs. 2025 historical baseline.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
