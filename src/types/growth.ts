@@ -205,17 +205,201 @@ export interface FunnelStage {
   provenance: ProvenanceType;
 }
 
-export type ExperimentStatus = 'Active' | 'Testing' | 'Planned' | 'Scaled' | 'Stopped';
+export type ExperimentStatus = 'Draft' | 'Planned' | 'Running' | 'Paused' | 'Completed';
+
+export type DefaultExperimentKind =
+  | 'budget_optimisation'
+  | 'early_launch'
+  | 'volunteers'
+  | 'gate_verification'
+  | 'waitlist_hygiene'
+  | 'creative_refresh';
+
+export type CustomKpiInputKind =
+  | 'manual_numeric'
+  | 'ratio'
+  | 'relative_uplift'
+  | 'count_per_unit';
+
+export type ExperimentKpiKind = DefaultExperimentKind | CustomKpiInputKind;
+
+export type ThresholdDirection = 'higher_is_better' | 'lower_is_better';
+
+export type ExperimentRecommendation =
+  | 'Scale'
+  | 'Modify'
+  | 'Stop'
+  | 'Insufficient evidence'
+  | 'Not evaluated';
+
+export type UserDecisionAction = 'Scale' | 'Modify' | 'Stop' | 'Hold / Defer';
+
+export type DataOrigin = 'manual' | 'campaign_records' | 'simulated';
+
+export interface ExperimentMeasurement {
+  period: string;
+  source: string;
+  dataOrigin: DataOrigin;
+  isSimulated: boolean;
+  recordedAt: string | null;
+  evidenceNote: string;
+  comparisonCredible: boolean;
+  maturityConfirmed: boolean;
+  // Optional manual direct KPI override
+  useDirectKpi?: boolean;
+  directKpiValue?: number | null;
+  directKpiDefinition?: string;
+  directSampleCount?: number | null;
+  // EXP-01 Budget optimisation
+  budgetInputMode?: 'counts' | 'direct_return';
+  incrementalSpend?: number | null;
+  incrementalAttendees?: number | null;
+  observedMarginalReturnPer1k?: number | null;
+  modelledMarginalReturnPer1k?: number | null;
+  budgetChannelId?: string;
+  // EXP-02 Early launch
+  controlLeads?: number | null;
+  controlRegistrations?: number | null;
+  testLeads?: number | null;
+  testRegistrations?: number | null;
+  // EXP-03 Volunteers
+  activeVolunteers?: number | null;
+  volunteerInputMode?: 'net' | 'gross_and_duplicates';
+  netIncrementalLeads?: number | null;
+  grossVolunteerLeads?: number | null;
+  duplicateVolunteerLeads?: number | null;
+  // EXP-04 Gate verification
+  baselineConfirmedPop?: number | null;
+  baselineFinalFailed?: number | null;
+  testConfirmedPop?: number | null;
+  testFinalFailed?: number | null;
+  // EXP-05 Waitlist hygiene
+  eligibleWaitlisted?: number | null;
+  recoveredConfirmed?: number | null;
+  eligibilityKnown?: boolean;
+  // EXP-06 Creative refresh
+  controlSpend?: number | null;
+  controlAttributedLeads?: number | null;
+  testSpend?: number | null;
+  testAttributedLeads?: number | null;
+  // Custom KPI inputs
+  customNumericValue?: number | null;
+  customNumerator?: number | null;
+  customDenominator?: number | null;
+  customRatioAsPercent?: boolean;
+  customControlNumerator?: number | null;
+  customControlDenominator?: number | null;
+  customTestNumerator?: number | null;
+  customTestDenominator?: number | null;
+  customCount?: number | null;
+  customUnits?: number | null;
+  customSampleCount?: number | null;
+  // Optional secondary indicators (diagnostic only; never override primary classification)
+  secondaryIndicators?: {
+    costPerRegistration?: number | null;
+    activeCollegePartners?: number | null;
+    registrationPacePerDay?: number | null;
+    verificationCompletionPct?: number | null;
+    deniedScanClusters?: number | null;
+    subsequentVerifiedShowUps?: number | null;
+    unresolvedOlderThan7Days?: number | null;
+    ctrPct?: number | null;
+    customSecondaryLabel?: string;
+    customSecondaryValue?: string;
+  };
+}
+
+export interface ExperimentDecision {
+  action: UserDecisionAction;
+  overridesRecommendation: boolean;
+  recommendedAtDecision: ExperimentRecommendation;
+  rationale: string;
+  decidedAt: string;
+  decidedBy: string;
+}
+
+export interface SimulatorChangeRecord {
+  id: string;
+  appliedAt: string;
+  scenarioName: string;
+  parameterLabel: string;
+  previousValue: string;
+  newValue: string;
+  sourceLabel: string;
+  isSimulated: boolean;
+  experimentId: string;
+}
+
+export interface ExperimentDecisionLogEntry {
+  id: string;
+  timestamp: string;
+  kpiValue: number | null;
+  kpiUnit: string;
+  scaleThreshold: number;
+  stopBoundary: number;
+  direction: ThresholdDirection;
+  evidenceSource: string;
+  isSimulated: boolean;
+  recommendation: ExperimentRecommendation;
+  userDecision: UserDecisionAction | null;
+  rationale: string;
+  linkedTaskId?: string;
+  simulatorChange?: string;
+}
 
 export interface Experiment {
   id: string;
+  datasetId: string;
+  isDefault: boolean;
+  kind: ExperimentKpiKind;
   name: string;
+  hypothesis: string;
+  strategyLabel: string;
+  linkedChannels: string;
+  owner: string;
+  startDate: string;
+  reviewDate: string;
+  endDate: string;
+  status: ExperimentStatus;
   kpi: string;
+  kpiUnit: string;
+  baselineDefinition: string;
+  direction: ThresholdDirection;
+  scaleThreshold: number;
+  stopBoundary: number;
   scaleCriteria: string;
   stopCriteria: string;
-  status: ExperimentStatus;
+  minSampleSize: number | null;
+  minSampleUnit: string;
+  minObservationDays: number | null;
+  measurement: ExperimentMeasurement;
   decisionNotes: string;
-  linkedChannels: string;
+  latestDecision: ExperimentDecision | null;
+  linkedTaskIds: string[];
+  decisionLog: ExperimentDecisionLogEntry[];
+  unavailableReason: string | null;
+}
+
+export interface ExperimentEvaluation {
+  kpiValue: number | null;
+  provisionalKpiValue: number | null;
+  recommendation: ExperimentRecommendation;
+  reason: string;
+  formulaText: string;
+  inputsSummary: string[];
+  insufficientReasons: string[];
+  observedSampleCount: number | null;
+  secondaryMetrics: { label: string; value: string }[];
+  suggestedAction: string;
+}
+
+export interface CampaignRecordSnapshot {
+  experimentKind: DefaultExperimentKind;
+  datasetId: string;
+  period: string;
+  source: string;
+  updatedAt: string;
+  fields: Partial<ExperimentMeasurement>;
 }
 
 export type TaskStatus = 'To Do' | 'In Progress' | 'Done' | 'Blocked';
@@ -228,15 +412,28 @@ export interface ExecutionTask {
   campaign: string;
   status: TaskStatus;
   impactNotes: string;
+  linkedExperimentId?: string;
+  isSimulatedSource?: boolean;
+}
+
+export interface ProjectScopedRecords {
+  experiments: Experiment[];
+  tasks: ExecutionTask[];
+  campaignRecords: CampaignRecordSnapshot[];
+  simulatorChanges: SimulatorChangeRecord[];
 }
 
 export interface PersistedDashboardState {
+  activeDatasetId: string;
   datasetMode: DatasetMode;
   channelBudgets: Record<string, number>;
   budgetSettings: BudgetModelSettings;
   operationalAssumptions: OperationalAssumptions;
   experiments: Experiment[];
   tasks: ExecutionTask[];
+  campaignRecords: CampaignRecordSnapshot[];
+  simulatorChanges: SimulatorChangeRecord[];
+  projectRecordsByDataset?: Record<string, ProjectScopedRecords>;
   capEnforcement: boolean;
 }
 
