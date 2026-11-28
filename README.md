@@ -57,8 +57,14 @@ Evaluated with `src/utils/calculations.ts` using default `₹300,000` total budg
 ## Development & Tests
 
 ```bash
-npm install --legacy-peer-deps
-npm run lint
-npm run build
-npx tsx --test src/utils/calculations.test.ts
+bun install --frozen-lockfile
+bun run lint
+bun run test
+bun run build
 ```
+
+## CI/CD
+
+- **CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml))**: Runs on pushes and pull requests to `main`, executing dependency installation (`bun install --frozen-lockfile`), TypeScript typechecking (`bun run lint`), the `node:test` acceptance suite (`bun run test`), a production Vite build (`bun run build`), and uploads `dist/` as a build artifact.
+- **CD ([`.github/workflows/deploy.yml`](.github/workflows/deploy.yml))**: Runs on pushes to `main` (and manual `workflow_dispatch`), verifies typecheck and tests, configures the repository's GitHub Pages base path via `VITE_BASE_PATH`, builds `dist/`, and deploys to GitHub Pages.
+  - Requires **Settings → Pages → Build and deployment → Source: GitHub Actions** to be enabled once by a repository admin.
