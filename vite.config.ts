@@ -3,8 +3,10 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
+import {createCopilotConnectMiddleware} from './src/server/copilotMiddleware';
 
 export default defineConfig(() => {
+  const copilotMiddleware = createCopilotConnectMiddleware();
   const rawBase = process.env.VITE_BASE_PATH?.trim() || '/';
   const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
   return {
@@ -12,6 +14,15 @@ export default defineConfig(() => {
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'risa-copilot-api',
+        configureServer(server) {
+          server.middlewares.use(copilotMiddleware);
+        },
+        configurePreviewServer(server) {
+          server.middlewares.use(copilotMiddleware);
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
