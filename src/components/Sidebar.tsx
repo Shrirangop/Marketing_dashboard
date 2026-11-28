@@ -2,6 +2,7 @@ import {
   BarChart3,
   CheckSquare,
   FlaskConical,
+  Megaphone,
   Sliders,
   Sparkles,
   X,
@@ -15,12 +16,14 @@ interface SidebarProps {
   completedTasks: number;
   totalTasks: number;
   activeExperimentsCount: number;
+  activeCampaignsCount?: number;
   mobileOpen: boolean;
   onCloseMobile: () => void;
 }
 
 const NAV_ITEMS: { id: NavView; label: string; icon: typeof BarChart3 }[] = [
   { id: 'overview', label: 'Overview', icon: BarChart3 },
+  { id: 'campaigns', label: 'Campaigns', icon: Megaphone },
   { id: 'simulator', label: 'Budget Simulator', icon: Sliders },
   { id: 'experiments', label: 'Experiments', icon: FlaskConical },
   { id: 'tasks', label: 'Execution Tracker', icon: CheckSquare },
@@ -33,6 +36,7 @@ export function Sidebar({
   completedTasks,
   totalTasks,
   activeExperimentsCount,
+  activeCampaignsCount = 0,
   mobileOpen,
   onCloseMobile,
 }: SidebarProps) {
@@ -72,7 +76,9 @@ export function Sidebar({
           const Icon = item.icon;
           const isActive = activeView === item.id;
           let countHint: string | null = null;
-          if (item.id === 'experiments') {
+          if (item.id === 'campaigns' && activeCampaignsCount > 0) {
+            countHint = `${activeCampaignsCount} active`;
+          } else if (item.id === 'experiments') {
             countHint = `${activeExperimentsCount} running`;
           } else if (item.id === 'tasks') {
             countHint = `${completedTasks}/${totalTasks}`;

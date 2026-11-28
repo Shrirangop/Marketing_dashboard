@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { BudgetSimulatorView } from './components/BudgetSimulatorView';
+import { CampaignsView } from './components/CampaignsView';
 import { DataManagerModal } from './components/DataManagerModal';
 import { ExecutionTrackerView } from './components/ExecutionTrackerView';
 import { ExperimentsView } from './components/ExperimentsView';
@@ -29,6 +30,14 @@ import {
   computeHistoricalSnapshot,
   deriveBenchmarkDataset,
 } from './utils/dataAnalytics';
+import {
+  createActiveCampaign,
+  syncSupportedExperimentSnapshots,
+  updateActiveCampaign,
+  upsertActiveCampaignObservation,
+  type ActiveCampaignInput,
+  type ActiveObservationInput,
+} from './utils/activeCampaigns';
 import { resolveExperimentWithCampaignRecords } from './utils/experiments';
 import {
   createBrowserDataFoundationBackend,
@@ -53,6 +62,7 @@ export default function App() {
 
   const [state, setState] = useState<PersistedDashboardState>(() => loadDashboardState());
   const [activeView, setActiveView] = useState<NavView>('overview');
+  const [taskCampaignFilterId, setTaskCampaignFilterId] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [copilotModalOpen, setCopilotModalOpen] = useState(false);
   const [dataManagerOpen, setDataManagerOpen] = useState(false);
@@ -211,11 +221,71 @@ export default function App() {
     const asOf =
       foundation.asOfDateByDatasetId[datasetId] ?? target.event.history_end.slice(0, 10);
     const derived = deriveBenchmarkDataset(target, asOf);
+    setTaskCampaignFilterId(null);
     setFoundation((prev) => ({
       ...prev,
       activeDatasetId: datasetId,
     }));
     setState((prev) => switchDatasetWorkspace(prev, derived));
+  };
+
+  const handleCreateActiveCampaign = (input: ActiveCampaignInput) => {
+    const res = createActiveCampaign(activeCampaignDataset, input);
+    if (!res.ok) return { ok: false, error: res.error };
+    setFoundation((prev) => ({
+      ...prev,
+      activeCampaignsByDatasetId: {
+        ...prev.activeCampaignsByDatasetId,
+        [activeWorkbookDataset.datasetId]: res.nextActive,
+      },
+    }));
+    return { ok: true };
+  };
+
+  const handleUpdateActiveCampaign = (
+    campaignId: string,
+    patch: Partial<ActiveCampaignInput>
+  ) => {
+    const res = updateActiveCampaign(activeCampaignDataset, campaignId, patch);
+    if (!res.ok) return { ok: false, error: res.error };
+    setFoundation((prev) => ({
+      ...prev,
+      activeCampaignsByDatasetId: {
+        ...prev.activeCampaignsByDatasetId,
+        [activeWorkbookDataset.datasetId]: res.nextActive,
+      },
+    }));
+    const renamed = res.nextActive.campaigns.find((c) => c.campaign_id === campaignId);
+    if (renamed) {
+      setState((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((t) =>
+          t.linkedCampaignId === campaignId ? { ...t, campaign: renamed.campaign_name } : t
+        ),
+      }));
+    }
+    return { ok: true };
+  };
+
+  const handleUpsertActiveObservation = (input: ActiveObservationInput) => {
+    const res = upsertActiveCampaignObservation(activeCampaignDataset, input);
+    if (!res.ok) return { ok: false, error: res.error };
+    setFoundation((prev) => ({
+      ...prev,
+      activeCampaignsByDatasetId: {
+        ...prev.activeCampaignsByDatasetId,
+        [activeWorkbookDataset.datasetId]: res.nextActive,
+      },
+    }));
+    setState((prev) => ({
+      ...prev,
+      campaignRecords: syncSupportedExperimentSnapshots({
+        active: res.nextActive,
+        experiments: prev.experiments,
+        existingSnapshots: prev.campaignRecords,
+      }),
+    }));
+    return { ok: true, warning: res.warning };
   };
 
   const handleChangeAsOfDate = (asOfDate: string) => {
@@ -519,11 +589,15 @@ export default function App() {
     <div className="min-h-screen flex bg-[#F7F8FA] text-[#0F172A]">
       <Sidebar
         activeView={activeView}
-        onSelectView={setActiveView}
+        onSelectView={(v) => {
+          if (v !== 'tasks') setTaskCampaignFilterId(null);
+          setActiveView(v);
+        }}
         onOpenCopilotSlot={() => setCopilotModalOpen(true)}
         completedTasks={activeComputed.summary.completedTasks}
         totalTasks={activeComputed.summary.totalTasks}
         activeExperimentsCount={activeExperimentsCount}
+        activeCampaignsCount={activeCampaignDataset.campaigns.length}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
@@ -560,6 +634,24 @@ export default function App() {
               liftBreakdown={activeComputed.liftBreakdown}
               volunteerSummary={activeComputed.volunteerSummary}
               operationalAssumptions={state.operationalAssumptions}
+              onNavigate={setActiveView}
+            />
+          )}
+
+          {activeView === 'campaigns' && (
+            <CampaignsView
+              activeCampaignDataset={activeCampaignDataset}
+              simulatorChannels={activeBenchmarkDataset.channels}
+              simulatorChannelBudgets={state.channelBudgets}
+              tasks={state.tasks}
+              experiments={resolvedExperiments}
+              onCreateCampaign={handleCreateActiveCampaign}
+              onUpdateCampaign={handleUpdateActiveCampaign}
+              onUpsertObservation={handleUpsertActiveObservation}
+              onNavigateToTasks={(cid) => {
+                setTaskCampaignFilterId(cid);
+                setActiveView('tasks');
+              }}
               onNavigate={setActiveView}
             />
           )}
@@ -601,6 +693,9 @@ export default function App() {
           {activeView === 'tasks' && (
             <ExecutionTrackerView
               tasks={state.tasks}
+              activeCampaigns={activeCampaignDataset.campaigns}
+              campaignFilterId={taskCampaignFilterId}
+              onClearCampaignFilter={() => setTaskCampaignFilterId(null)}
               completedTasks={activeComputed.summary.completedTasks}
               taskCompletionPct={activeComputed.summary.taskCompletionPct}
               onAddTask={handleAddTask}

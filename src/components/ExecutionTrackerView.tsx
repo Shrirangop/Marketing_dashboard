@@ -1,9 +1,13 @@
 import { useMemo, useState } from 'react';
 import { Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import type { ActiveCampaignMeta } from '../types/dataFoundation';
 import type { ExecutionTask, TaskStatus } from '../types/growth';
 
 interface ExecutionTrackerViewProps {
   tasks: ExecutionTask[];
+  activeCampaigns?: ActiveCampaignMeta[];
+  campaignFilterId?: string | null;
+  onClearCampaignFilter?: () => void;
   completedTasks: number;
   taskCompletionPct: number;
   onAddTask: (task: Omit<ExecutionTask, 'id'>) => void;
@@ -34,6 +38,7 @@ interface TaskFormState {
   owner: string;
   dueDate: string;
   campaign: string;
+  linkedCampaignId: string;
   status: TaskStatus;
   impactNotes: string;
 }
@@ -43,6 +48,7 @@ const EMPTY_FORM: TaskFormState = {
   owner: '',
   dueDate: '2026-02-22',
   campaign: 'Operations',
+  linkedCampaignId: '',
   status: 'To Do',
   impactNotes: '',
 };
@@ -63,6 +69,9 @@ function getTaskStatusColor(status: TaskStatus): string {
 
 export function ExecutionTrackerView({
   tasks,
+  activeCampaigns = [],
+  campaignFilterId = null,
+  onClearCampaignFilter,
   completedTasks,
   taskCompletionPct,
   onAddTask,
@@ -76,6 +85,19 @@ export function ExecutionTrackerView({
   const [formState, setFormState] = useState<TaskFormState>(EMPTY_FORM);
   const [formErrors, setFormErrors] = useState<Partial<Record<keyof TaskFormState, string>>>({});
 
+  const campaignById = useMemo(
+    () => new Map(activeCampaigns.map((c) => [c.campaign_id, c])),
+    [activeCampaigns]
+  );
+
+  const resolveTaskCampaignLabel = (t: ExecutionTask): string => {
+    if (t.linkedCampaignId) {
+      const matched = campaignById.get(t.linkedCampaignId);
+      if (matched) return matched.campaign_name;
+    }
+    return t.campaign;
+  };
+
   const countsByStatus = useMemo(() => {
     const map: Record<string, number> = { All: tasks.length };
     for (const st of TASK_STATUSES) {
@@ -87,17 +109,27 @@ export function ExecutionTrackerView({
   const filteredTasks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return tasks.filter((t) => {
+      if (campaignFilterId && t.linkedCampaignId !== campaignFilterId) {
+        const camp = campaignById.get(campaignFilterId);
+        const matchesName =
+          camp &&
+          (t.campaign.toLowerCase().includes(camp.channel.toLowerCase()) ||
+            t.campaign.toLowerCase().includes(camp.campaign_name.toLowerCase()));
+        if (!matchesName) return false;
+      }
       if (statusFilter !== 'All' && t.status !== statusFilter) return false;
       if (!q) return true;
+      const resolvedCamp = resolveTaskCampaignLabel(t).toLowerCase();
       return (
         t.id.toLowerCase().includes(q) ||
         t.title.toLowerCase().includes(q) ||
         t.owner.toLowerCase().includes(q) ||
         t.campaign.toLowerCase().includes(q) ||
+        resolvedCamp.includes(q) ||
         t.impactNotes.toLowerCase().includes(q)
       );
     });
-  }, [tasks, statusFilter, searchQuery]);
+  }, [tasks, statusFilter, searchQuery, campaignFilterId, campaignById]);
 
   const openCreateForm = () => {
     setEditingTaskId(null);
@@ -112,7 +144,8 @@ export function ExecutionTrackerView({
       title: task.title,
       owner: task.owner,
       dueDate: task.dueDate,
-      campaign: task.campaign,
+      campaign: resolveTaskCampaignLabel(task),
+      linkedCampaignId: task.linkedCampaignId ?? '',
       status: task.status,
       impactNotes: task.impactNotes,
     });
@@ -148,11 +181,15 @@ export function ExecutionTrackerView({
       return;
     }
 
+    const linkedCamp = formState.linkedCampaignId
+      ? campaignById.get(formState.linkedCampaignId)
+      : undefined;
     const payload: Omit<ExecutionTask, 'id'> = {
       title: formState.title.trim(),
       owner: formState.owner.trim(),
       dueDate: formState.dueDate.trim(),
-      campaign: formState.campaign.trim(),
+      campaign: linkedCamp ? linkedCamp.campaign_name : formState.campaign.trim(),
+      linkedCampaignId: formState.linkedCampaignId || undefined,
       status: formState.status,
       impactNotes: formState.impactNotes.trim(),
     };
@@ -320,6 +357,41 @@ export function ExecutionTrackerView({
                 )}
               </div>
 
+              {activeCampaigns.length > 0 && (
+                <div>
+                  <label
+                    htmlFor="task-linked-campaign-select"
+                    className="block text-xs font-medium text-slate-700 mb-1"
+                  >
+                    Linked Active Campaign
+                  </label>
+                  <select
+                    id="task-linked-campaign-select"
+                    value={formState.linkedCampaignId}
+                    onChange={(e) => {
+                      const cid = e.target.value;
+                      const matched = cid ? campaignById.get(cid) : undefined;
+                      setFormState({
+                        ...formState,
+                        linkedCampaignId: cid,
+                        campaign: matched ? matched.campaign_name : formState.campaign,
+                      });
+                      if (matched && formErrors.campaign) {
+                        setFormErrors({ ...formErrors, campaign: undefined });
+                      }
+                    }}
+                    className="w-full h-9 px-3 text-sm text-slate-900 bg-white border border-slate-300 rounded focus:outline-none focus:border-[#1D4ED8] focus:ring-1 focus:ring-[#1D4ED8]"
+                  >
+                    <option value="">None / General workstream</option>
+                    {activeCampaigns.map((c) => (
+                      <option key={c.campaign_id} value={c.campaign_id}>
+                        {c.campaign_name} ({c.channel})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               <div>
                 <label
                   htmlFor="task-campaign-input"
@@ -412,6 +484,25 @@ export function ExecutionTrackerView({
             </div>
           </form>
         </section>
+      )}
+
+      {/* Campaign Filter Banner */}
+      {campaignFilterId && (
+        <div className="bg-blue-50 border border-blue-200 rounded-md px-4 py-2.5 flex items-center justify-between gap-2 text-xs text-slate-800">
+          <span>
+            Showing tasks linked to{' '}
+            <strong>{campaignById.get(campaignFilterId)?.campaign_name ?? campaignFilterId}</strong>
+          </span>
+          {onClearCampaignFilter && (
+            <button
+              type="button"
+              onClick={onClearCampaignFilter}
+              className="font-medium text-[#1D4ED8] hover:underline"
+            >
+              Show all tasks
+            </button>
+          )}
+        </div>
       )}
 
       {/* Filter & Search Toolbar */}
@@ -557,7 +648,7 @@ export function ExecutionTrackerView({
                         {task.dueDate}
                       </td>
                       <td className="py-3 px-3 font-mono-num text-xs text-slate-600 whitespace-nowrap">
-                        {task.campaign}
+                        {resolveTaskCampaignLabel(task)}
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap">
                         <label htmlFor={statusSelectId} className="sr-only">
