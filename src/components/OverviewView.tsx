@@ -172,7 +172,14 @@ export function OverviewView({
                       {activeCampaignSummary.isSimulated ? 'Simulated Active' : 'Observed'}
                     </span>{' '}
                     ({formatINR(activeCampaignSummary.netMarketingSpendInr)} spent,{' '}
-                    {formatNumber(activeCampaignSummary.campaignIdentifiedExternalPeople)} leads)
+                    {formatNumber(activeCampaignSummary.campaignIdentifiedExternalPeople)} leads){' '}
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('campaigns')}
+                      className="text-[#1D4ED8] font-medium hover:underline"
+                    >
+                      Manage Campaigns →
+                    </button>
                   </>
                 )}
               </>

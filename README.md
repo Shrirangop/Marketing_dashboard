@@ -58,6 +58,18 @@ Growth planning, constrained marketing budget optimisation, operational funnel m
   - **Admission issue**: Surfaces confirmed registrants with unresolved check-in attempts during/after the event and their channel concentration (suppressed pre-event).
   - **Target gap**: Compares actuals against the latest effective event-wide target version and displays remaining budget without claiming unspent budget alone explains shortfalls.
 
+### Update 06: Campaign & Execution Management
+- **Active Campaign Management (`src/components/CampaignsView.tsx` + `src/utils/activeCampaigns.ts`)**:
+  - Supports creating and editing project-scoped active campaigns (stable generated ID `ACT-CMP-XX`, editable name, channel, owner, start/deadline dates, status `Planned | Running | Paused | Completed`, planned marketing budget, and optional registration/attendance targets).
+  - Supports recording and correcting dated aggregate observations keyed by `(campaign_id, reporting_date)` with validation (valid calendar date, finite spend allowing negative credit adjustments, non-negative integer counts, cumulative cohort consistency when fully tracked, and idempotent updates without double counting).
+  - Reconciles aggregate-only and granular records by selecting one authoritative source per `(campaign_id, date)` and explicitly marks aggregate-only records as unsupported for person-level deduplication or waitlist/gate breakdowns.
+- **Task & Experiment Links (`src/components/ExecutionTrackerView.tsx` + `src/utils/storage.ts`)**:
+  - Execution tasks support optional `linkedCampaignId` references alongside `linkedExperimentId`, keeping campaign links valid across campaign renames.
+  - Recalculates supported `campaign_records` experiment cohorts without fabricating creative, volunteer, or gate causality from generic campaign totals, and preserves user decisions.
+- **Simulated Active Fixture & Limits (`src/data/originalWorkbookFixture.ts`)**:
+  - Preloaded with a clearly labelled `simulated_active` Mumbai 2026 fixture across all 7 channels (including Paid Social Day 1/Day 2 pre-event observations and an underperforming Creator Partners campaign), leaving the protected historical CampusFest 2025 workbook and simulator assumptions unchanged.
+  - Active aggregate-only entries cannot answer person-level deduplicated cross-channel queries or gate/waitlist breakdowns in Copilot until granular person/check-in records are added; persistence relies on browser IndexedDB / `localStorage`.
+
 ## Reconciliation Against Original Reference (Update 02 §8.2)
 
 Evaluated with `src/utils/calculations.ts` using default `₹300,000` total budget (`₹5,000` reserve, `₹295,000` marketing), `10%` universal halo, and active channel lead caps:

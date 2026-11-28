@@ -187,11 +187,38 @@ export interface StagedWorkbookImport {
   stagedDataset: NormalizedWorkbookDataset | null;
 }
 
+export type ActiveCampaignStatus = 'Planned' | 'Running' | 'Paused' | 'Completed';
+
+export interface ActiveCampaignMeta extends CampaignRecord {
+  status?: ActiveCampaignStatus;
+  planned_budget_inr?: number;
+  registration_target?: number | null;
+  attendance_target?: number | null;
+}
+
+export interface ActiveCampaignAggregateRecord {
+  campaign_id: string;
+  reporting_date: string;
+  net_spend_inr: number | null;
+  impressions: number | null;
+  clicks: number | null;
+  reported_reach: number | null;
+  new_leads: number | null;
+  new_registrations: number | null;
+  confirmed_count_eod: number | null;
+  new_verified_attendees: number | null;
+  provenance: Extract<DataProvenance, 'simulated_active' | 'user_observed'>;
+  source_note?: string;
+  updated_at: string;
+}
+
 export interface ActiveCampaignDataset {
   projectId: string;
   activeEventId: string;
   historicalEventId: string;
   eventName: string;
+  eventStartsAt?: string;
+  eventEndsAt?: string;
   timezone: string;
   currency: string;
   provenance: Extract<DataProvenance, 'simulated_active' | 'user_observed'>;
@@ -203,7 +230,8 @@ export interface ActiveCampaignDataset {
     note: string;
   };
   updatedAt: string;
-  campaigns: CampaignRecord[];
+  campaigns: ActiveCampaignMeta[];
+  aggregateRecords?: ActiveCampaignAggregateRecord[];
   dailyMarketing: (DailyMarketingRecord & { provenance: DataProvenance })[];
   people: (PersonRecord & { provenance: DataProvenance })[];
   engagement: (EngagementRecord & { provenance: DataProvenance })[];
