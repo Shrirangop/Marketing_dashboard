@@ -16,7 +16,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { BUDGET_CONSTANTS, HISTORICAL_AUDIT } from '../data/seedData';
+import { DEFAULT_BENCHMARK_DATASET, HISTORICAL_AUDIT } from '../data/seedData';
 import type {
   ChannelComputed,
   DashboardSummary,
@@ -24,6 +24,8 @@ import type {
   FunnelStage,
   LiftDriver,
   NavView,
+  OperationalAssumptions,
+  VolunteerCohortSummary,
 } from '../types/growth';
 import {
   formatINR,
@@ -37,10 +39,12 @@ interface OverviewViewProps {
   channels: ChannelComputed[];
   funnel: FunnelStage[];
   liftBreakdown: LiftDriver[];
+  volunteerSummary: VolunteerCohortSummary;
+  operationalAssumptions: OperationalAssumptions;
   onNavigate: (view: NavView) => void;
 }
 
-type SortKey = 'id' | 'currentSpend' | 'projectedAttendees' | 'projectedCpa' | 'spendSharePct';
+type SortKey = 'id' | 'currentSpend' | 'projectedAttendees' | 'modelCredit' | 'projectedCpa' | 'spendSharePct';
 
 const FUNNEL_BAR_COLORS = ['#94A3B8', '#64748B', '#3B82F6', '#1D4ED8'];
 
@@ -50,6 +54,8 @@ export function OverviewView({
   channels,
   funnel,
   liftBreakdown,
+  volunteerSummary,
+  operationalAssumptions,
   onNavigate,
 }: OverviewViewProps) {
   const [sortKey, setSortKey] = useState<SortKey>('id');
@@ -70,8 +76,8 @@ export function OverviewView({
   const sortedChannels = useMemo(() => {
     const copy = [...channels];
     copy.sort((a, b) => {
-      const valA = a[sortKey];
-      const valB = b[sortKey];
+      const valA = a[sortKey] ?? Number.MAX_SAFE_INTEGER;
+      const valB = b[sortKey] ?? Number.MAX_SAFE_INTEGER;
       if (typeof valA === 'string' && typeof valB === 'string') {
         return sortAsc ? valA.localeCompare(valB) : valB.localeCompare(valA);
       }
@@ -84,6 +90,11 @@ export function OverviewView({
 
   const totalChannelSpend = channels.reduce((s, c) => s + c.currentSpend, 0);
   const totalChannelAtt = channels.reduce((s, c) => s + c.projectedAttendees, 0);
+  const totalModelCredit = channels.reduce((s, c) => s + c.modelCredit, 0);
+  const histRegTotal = DEFAULT_BENCHMARK_DATASET.channels.reduce(
+    (s, c) => s + c.histAttendees,
+    0
+  );
 
   const renderSortIcon = (key: SortKey) => {
     if (sortKey !== key) {
@@ -109,7 +120,13 @@ export function OverviewView({
           <p className="mt-0.5 text-xs text-slate-500">
             {isPlan ? (
               <>
-                Base Target 2,700 attendees · Stretch Target 3,000 attendees · ₹295,000 marketing + ₹5,000 operational reserve
+                Targets: {formatNumber(summary.baseTarget)} Base /{' '}
+                {formatNumber(summary.stretchTarget)} Stretch ·{' '}
+                {formatINR(summary.marketingBudgetCap)} marketing +{' '}
+                {formatINR(summary.operationalReserve)} operational reserve ·{' '}
+                {summary.venueCapacity !== null
+                  ? `Venue cap ${formatNumber(summary.venueCapacity)}`
+                  : 'Venue capacity not established'}
               </>
             ) : (
               <>
@@ -134,7 +151,7 @@ export function OverviewView({
         <div className="bg-white border border-slate-200 rounded-md p-4 flex flex-col justify-between">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-slate-500">
-              {isPlan ? 'Projected Attendees' : 'Verified Attendees'}
+              {isPlan ? 'Deliverable Attendees' : 'Verified Attendees'}
             </span>
             <span
               className={`text-[11px] font-medium ${
@@ -144,30 +161,33 @@ export function OverviewView({
               {isPlan ? 'Model/Assumed' : 'Sourced'}
             </span>
           </div>
-          <div className="mt-2 font-mono-num text-2xl font-semibold text-slate-900">
+          <div
+            className="mt-2 font-mono-num text-2xl font-semibold text-slate-900"
+            title={`Exact computed: ${summary.attendees.toFixed(2)}`}
+          >
             {formatNumber(summary.attendees)}
           </div>
           <div className="mt-2 pt-2 border-t border-slate-100 text-xs text-slate-500 space-y-1">
             {isPlan ? (
               <>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="truncate">vs Base (2,700)</span>
+                  <span className="truncate">vs Base ({formatNumber(summary.baseTarget)})</span>
                   <span
                     className={`font-mono-num font-medium whitespace-nowrap shrink-0 ${
                       summary.deltaVsBaseTarget >= 0 ? 'text-[#15803D]' : 'text-[#B91C1C]'
                     }`}
                   >
-                    {formatSignedNumber(summary.deltaVsBaseTarget)}
+                    {formatSignedNumber(summary.deltaVsBaseTarget, 1)}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="truncate">vs Stretch (3,000)</span>
+                  <span className="truncate">vs Stretch ({formatNumber(summary.stretchTarget)})</span>
                   <span
                     className={`font-mono-num font-medium whitespace-nowrap shrink-0 ${
                       summary.deltaVsStretchTarget >= 0 ? 'text-[#15803D]' : 'text-slate-600'
                     }`}
                   >
-                    {formatSignedNumber(summary.deltaVsStretchTarget)}
+                    {formatSignedNumber(summary.deltaVsStretchTarget, 1)}
                   </span>
                 </div>
               </>
@@ -194,10 +214,10 @@ export function OverviewView({
         <div className="bg-white border border-slate-200 rounded-md p-4 flex flex-col justify-between">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-slate-500 truncate">
-              {isPlan ? 'Budget Allocated' : 'Net Spend (2025)'}
+              {isPlan ? 'Planning Budget' : 'Net Spend (2025)'}
             </span>
             <span className="font-mono-num text-[11px] text-slate-500 whitespace-nowrap shrink-0">
-              Cap ₹300k
+              {isPlan ? `Plan ${formatINR(summary.totalBudgetCap)}` : 'Cap ₹300k'}
             </span>
           </div>
           <div className="mt-2 font-mono-num text-2xl font-semibold text-slate-900 whitespace-nowrap">
@@ -207,21 +227,19 @@ export function OverviewView({
             {isPlan ? (
               <>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="truncate">Marketing (₹295k)</span>
-                  <span
-                    className={`font-mono-num font-medium whitespace-nowrap shrink-0 ${
-                      summary.marketingBudgetRemaining < 0
-                        ? 'text-[#B91C1C]'
-                        : 'text-slate-700'
-                    }`}
-                  >
+                  <span className="truncate">Allocated Mktg</span>
+                  <span className="font-mono-num font-medium text-slate-700 whitespace-nowrap shrink-0">
                     {formatINR(summary.marketingSpend)}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="truncate">Ops Reserve</span>
+                  <span className="truncate">
+                    {summary.marketingBudgetRemaining > 0 ? 'Unallocated' : 'Ops Reserve'}
+                  </span>
                   <span className="font-mono-num text-slate-700 whitespace-nowrap shrink-0">
-                    {formatINR(summary.operationalReserve)}
+                    {summary.marketingBudgetRemaining > 0
+                      ? formatINR(summary.marketingBudgetRemaining)
+                      : formatINR(summary.operationalReserve)}
                   </span>
                 </div>
               </>
@@ -247,7 +265,7 @@ export function OverviewView({
         {/* KPI 3: Blended CPA */}
         <div className="bg-white border border-slate-200 rounded-md p-4 flex flex-col justify-between">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-slate-500 truncate">Blended CPA</span>
+            <span className="text-xs font-medium text-slate-500 truncate">Total-Budget CPA</span>
             <span className="font-mono-num text-[11px] text-slate-500 whitespace-nowrap shrink-0">
               Target ≤ ₹115
             </span>
@@ -257,7 +275,7 @@ export function OverviewView({
           </div>
           <div className="mt-2 pt-2 border-t border-slate-100 text-xs text-slate-500 space-y-1">
             <div className="flex items-center justify-between gap-2">
-              <span className="truncate">Channel-Only</span>
+              <span className="truncate">Marketing-Only</span>
               <span className="font-mono-num text-slate-700 whitespace-nowrap shrink-0">
                 {formatINR(summary.marketingOnlyCpa)}
               </span>
@@ -266,10 +284,14 @@ export function OverviewView({
               <span className="truncate">vs 2025 (₹134)</span>
               <span
                 className={`font-mono-num font-medium whitespace-nowrap shrink-0 ${
-                  summary.blendedCpa <= 134 ? 'text-[#15803D]' : 'text-[#B91C1C]'
+                  summary.blendedCpa !== null && summary.blendedCpa <= 134
+                    ? 'text-[#15803D]'
+                    : 'text-[#B91C1C]'
                 }`}
               >
-                {summary.blendedCpa === 134
+                {summary.blendedCpa === null
+                  ? 'N/A'
+                  : Math.round(summary.blendedCpa) === 134
                   ? 'Baseline'
                   : `${summary.blendedCpa < 134 ? '-' : '+'}${formatINR(
                       Math.abs(summary.blendedCpa - 134)
@@ -283,10 +305,10 @@ export function OverviewView({
         <div className="bg-white border border-slate-200 rounded-md p-4 flex flex-col justify-between">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-slate-500 truncate">
-              Funnel Conv.
+              Campaign Funnel
             </span>
             <span className="text-[11px] text-slate-500 whitespace-nowrap shrink-0">
-              Top → Verified
+              Leads → Verified
             </span>
           </div>
           <div className="mt-2 font-mono-num text-2xl font-semibold text-slate-900 whitespace-nowrap">
@@ -300,9 +322,9 @@ export function OverviewView({
               </span>
             </div>
             <div className="flex items-center justify-between gap-2">
-              <span className="truncate">External People</span>
+              <span className="truncate">Separate Walk-ins</span>
               <span className="font-mono-num text-slate-700 whitespace-nowrap shrink-0">
-                {formatNumber(funnel[0]?.count ?? 0)}
+                +{formatNumber(summary.walkInAttendees)}
               </span>
             </div>
           </div>
@@ -358,10 +380,10 @@ export function OverviewView({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-100">
             <div>
               <h3 className="font-display text-sm font-semibold text-slate-900">
-                Registration-to-Check-in Funnel
+                Campaign Registration-to-Check-in Funnel (Excl. Walk-ins)
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Click any stage bar or step to inspect drop-off and conversion drivers
+                Unique campaign leads → registrations → confirmations → registered verified (+ {formatNumber(summary.walkInAttendees)} walk-ins separate)
               </p>
             </div>
             <span
@@ -410,7 +432,7 @@ export function OverviewView({
                           {formatNumber(item.count)} people
                         </div>
                         <div className="mt-1 text-slate-600">
-                          {item.conversionFromTop}% of External People · {item.stepConversion}% step retention
+                          {item.conversionFromTop}% of Campaign Leads · {item.stepConversion}% step retention
                         </div>
                         <div className="mt-1 text-slate-500">{item.detail}</div>
                       </div>
@@ -490,6 +512,23 @@ export function OverviewView({
               </span>
             </div>
           )}
+
+          {isPlan && (
+            <div className="mt-2 text-[11px] text-slate-500 flex flex-wrap items-center justify-between gap-2 px-1">
+              <span>
+                Walk-ins: <strong className="font-mono-num text-slate-700">{formatNumber(summary.walkInAttendees)}</strong> ·{' '}
+                Total Demand: <strong className="font-mono-num text-slate-700">{formatNumber(summary.demandAttendees, 1)}</strong> ·{' '}
+                {summary.venueCapacity !== null
+                  ? `Venue Cap ${formatNumber(summary.venueCapacity)} (Deliverable: ${formatNumber(summary.attendees, 1)}, Excess: ${formatNumber(summary.excessDemand, 1)})`
+                  : 'Venue capacity not established'}
+              </span>
+              {operationalAssumptions.estimatedUniqueReach !== null && (
+                <span>
+                  Reach assumption: <strong className="font-mono-num text-slate-700">{formatNumber(operationalAssumptions.estimatedUniqueReach)}</strong> (unmodelled)
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Right Panel: Incremental Lift Breakdown (2026) OR Historical Baseline Audit (2025) */}
@@ -500,10 +539,10 @@ export function OverviewView({
                 <div className="flex items-start justify-between gap-2 pb-4 border-b border-slate-100">
                   <div>
                     <h3 className="font-display text-sm font-semibold text-slate-900">
-                      Incremental Lift Bridge (2,050 → {formatNumber(summary.attendees)})
+                      Sequential Lift Bridge (2,050 → {formatNumber(summary.attendees, 1)})
                     </h3>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      {formatSignedNumber(summary.deltaVsHistorical)} net attendees vs CampusFest 2025 baseline
+                      {formatSignedNumber(summary.deltaVsHistorical, 1)} net attendees vs CampusFest 2025
                     </p>
                   </div>
                   <button
@@ -530,18 +569,31 @@ export function OverviewView({
                           </span>
                           <span
                             className={`font-mono-num font-semibold shrink-0 ${
-                              driver.attendees >= 0 ? 'text-[#15803D]' : 'text-[#B91C1C]'
+                              driver.attendees > 0
+                                ? 'text-[#15803D]'
+                                : driver.attendees < 0
+                                ? 'text-[#B91C1C]'
+                                : 'text-slate-500'
                             }`}
                           >
-                            {formatSignedNumber(driver.attendees)}
+                            {formatSignedNumber(driver.attendees, 1)}
                           </span>
                         </div>
+                        {driver.subComponents && (
+                          <div className="mt-0.5 text-[11px] text-slate-500 font-mono-num">
+                            {driver.subComponents
+                              .map((s) => `${s.label}: ${formatSignedNumber(s.attendees, 1)}`)
+                              .join(' · ')}
+                          </div>
+                        )}
                         <div className="mt-1.5 flex items-center gap-2">
                           <div className="flex-1 h-1.5 bg-slate-100 rounded-full overflow-hidden">
                             <div
                               className={`h-full rounded-full ${
                                 driver.category === 'budget_model'
                                   ? 'bg-[#1D4ED8]'
+                                  : driver.category === 'cap' || driver.category === 'capacity'
+                                  ? 'bg-[#B45309]'
                                   : 'bg-slate-500'
                               }`}
                               style={{ width: `${barWidthPct}%` }}
@@ -562,7 +614,7 @@ export function OverviewView({
                   Total Net Lift vs 2025 (2,050)
                 </span>
                 <span className="font-mono-num text-sm font-semibold text-slate-900">
-                  {formatSignedNumber(summary.deltaVsHistorical)} → {formatNumber(summary.attendees)}
+                  {formatSignedNumber(summary.deltaVsHistorical, 1)} → {formatNumber(summary.attendees, 1)}
                 </span>
               </div>
             </>
@@ -642,7 +694,7 @@ export function OverviewView({
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
               {isPlan
-                ? 'Active Mumbai 2026 plan allocation across 7 channels (click column headers to sort)'
+                ? 'Active Mumbai 2026 allocation showing both physical acquisition cohorts and halo-adjusted model credit'
                 : 'CampusFest 2025 verified spend and registered attendees across 7 channels'}
             </p>
           </div>
@@ -694,10 +746,21 @@ export function OverviewView({
                     onClick={() => handleSort('projectedAttendees')}
                     className="inline-flex items-center justify-end hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-[#1D4ED8]"
                   >
-                    {isPlan ? 'Proj. Attendees' : 'Verified Att.'}{' '}
+                    {isPlan ? 'Physical Cohort' : 'Verified Att.'}{' '}
                     {renderSortIcon('projectedAttendees')}
                   </button>
                 </th>
+                {isPlan && (
+                  <th className="py-2.5 px-3 text-right whitespace-nowrap">
+                    <button
+                      type="button"
+                      onClick={() => handleSort('modelCredit')}
+                      className="inline-flex items-center justify-end hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-[#1D4ED8]"
+                    >
+                      Model Credit {renderSortIcon('modelCredit')}
+                    </button>
+                  </th>
+                )}
                 <th className="py-2.5 px-3 text-right whitespace-nowrap">
                   <button
                     type="button"
@@ -709,10 +772,10 @@ export function OverviewView({
                 </th>
                 {isPlan && (
                   <th className="py-2.5 px-3 text-right whitespace-nowrap">
-                    vs 2025 Att.
+                    MR / ₹1k
                   </th>
                 )}
-                <th className="py-2.5 px-3 whitespace-nowrap">Guardrail</th>
+                <th className="py-2.5 px-3 whitespace-nowrap">Constraints</th>
                 <th className="py-2.5 pl-3 pr-5 text-right whitespace-nowrap">
                   Provenance
                 </th>
@@ -739,28 +802,30 @@ export function OverviewView({
                     {ch.spendSharePct.toFixed(1)}%
                   </td>
                   <td className="py-3 px-3 text-right font-mono-num font-medium text-slate-900 whitespace-nowrap">
-                    {formatNumber(ch.projectedAttendees)}
+                    {formatNumber(ch.projectedAttendees, isPlan ? 1 : 0)}
                   </td>
+                  {isPlan && (
+                    <td className="py-3 px-3 text-right font-mono-num text-slate-600 whitespace-nowrap">
+                      {formatNumber(ch.modelCredit, 1)}
+                    </td>
+                  )}
                   <td className="py-3 px-3 text-right font-mono-num text-slate-800 whitespace-nowrap">
                     {formatINR(ch.projectedCpa)}
                   </td>
                   {isPlan && (
-                    <td className="py-3 px-3 text-right font-mono-num whitespace-nowrap">
-                      <span
-                        className={
-                          ch.attendeeDeltaVsHist > 0
-                            ? 'text-[#15803D] font-medium'
-                            : ch.attendeeDeltaVsHist < 0
-                            ? 'text-[#B91C1C]'
-                            : 'text-slate-500'
-                        }
-                      >
-                        {formatSignedNumber(ch.attendeeDeltaVsHist)}
-                      </span>
+                    <td className="py-3 px-3 text-right font-mono-num text-xs text-slate-600 whitespace-nowrap">
+                      +{ch.marginalReturnPer1k.toFixed(2)}
                     </td>
                   )}
                   <td className="py-3 px-3 text-xs text-slate-600 whitespace-nowrap">
-                    {ch.guardrailLabel}
+                    {isPlan ? (
+                      <>
+                        {ch.atFloor ? '0.75x floor' : ch.atCeiling ? '2.0x cap' : ch.guardrailLabel}
+                        {ch.leadCapBinding && ' · Lead cap'}
+                      </>
+                    ) : (
+                      ch.guardrailLabel
+                    )}
                   </td>
                   <td className="py-3 pl-3 pr-5 text-right whitespace-nowrap">
                     <span
@@ -775,11 +840,39 @@ export function OverviewView({
                   </td>
                 </tr>
               ))}
+              {isPlan && volunteerSummary.enabled && (
+                <tr className="bg-slate-50/40 text-sm">
+                  <td className="py-2.5 pl-5 pr-3 whitespace-nowrap text-slate-700">
+                    <span className="font-mono-num text-xs text-slate-400 mr-2">VOL</span>
+                    <span className="font-medium">Unpaid Volunteers (C01 cohort)</span>
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-mono-num text-slate-500 whitespace-nowrap">
+                    Shared reserve
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-mono-num text-slate-400">—</td>
+                  <td className="py-2.5 px-3 text-right font-mono-num font-medium text-[#15803D] whitespace-nowrap">
+                    +{formatNumber(volunteerSummary.verifiedAttendees, 1)}
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-mono-num text-slate-400">—</td>
+                  <td className="py-2.5 px-3 text-right font-mono-num text-slate-400">—</td>
+                  <td className="py-2.5 px-3 text-right font-mono-num text-slate-400">—</td>
+                  <td className="py-2.5 px-3 text-xs text-slate-500 whitespace-nowrap">
+                    {volunteerSummary.activeCount} active · {formatNumber(volunteerSummary.realisedNetLeads, 1)} net leads
+                  </td>
+                  <td className="py-2.5 pl-3 pr-5 text-right whitespace-nowrap">
+                    <span className="font-mono-num text-xs font-medium text-[#B45309]">
+                      Model/Assumed
+                    </span>
+                  </td>
+                </tr>
+              )}
             </tbody>
             <tfoot>
               <tr className="border-t border-slate-200 bg-slate-50 text-xs font-semibold text-slate-900">
                 <td className="py-3 pl-5 pr-3 whitespace-nowrap">
-                  Channel Total (Excl. Walk-ins &amp; Ops Lift)
+                  {isPlan
+                    ? 'Registered Total (Excl. Walk-ins)'
+                    : 'Channel Total (Excl. Walk-ins)'}
                 </td>
                 <td className="py-3 px-3 text-right font-mono-num whitespace-nowrap">
                   {formatINR(totalChannelSpend)}
@@ -788,20 +881,38 @@ export function OverviewView({
                   100.0%
                 </td>
                 <td className="py-3 px-3 text-right font-mono-num whitespace-nowrap">
-                  {formatNumber(totalChannelAtt)}
+                  {formatNumber(
+                    totalChannelAtt + (isPlan ? volunteerSummary.verifiedAttendees : 0),
+                    isPlan ? 1 : 0
+                  )}
                 </td>
+                {isPlan && (
+                  <td className="py-3 px-3 text-right font-mono-num whitespace-nowrap">
+                    {formatNumber(totalModelCredit, 1)}
+                  </td>
+                )}
                 <td className="py-3 px-3 text-right font-mono-num whitespace-nowrap">
-                  {formatINR(Math.round(totalChannelSpend / Math.max(1, totalChannelAtt)))}
+                  {formatINR(
+                    totalChannelAtt + (isPlan ? volunteerSummary.verifiedAttendees : 0) > 0
+                      ? totalChannelSpend /
+                          (totalChannelAtt + (isPlan ? volunteerSummary.verifiedAttendees : 0))
+                      : null
+                  )}
                 </td>
                 {isPlan && (
                   <td className="py-3 px-3 text-right font-mono-num text-[#15803D] whitespace-nowrap">
                     {formatSignedNumber(
-                      totalChannelAtt - BUDGET_CONSTANTS.HIST_REGISTERED_ATTENDEES
+                      totalChannelAtt +
+                        (isPlan ? volunteerSummary.verifiedAttendees : 0) -
+                        histRegTotal,
+                      1
                     )}
                   </td>
                 )}
                 <td className="py-3 px-3 text-slate-500 font-normal whitespace-nowrap">
-                  {isPlan ? '+₹5,000 ops reserve' : '+125 walk-ins'}
+                  {isPlan
+                    ? `+${formatNumber(summary.walkInAttendees)} walk-ins`
+                    : `+${DEFAULT_BENCHMARK_DATASET.histWalkIns} walk-ins`}
                 </td>
                 <td className="py-3 pl-3 pr-5 text-right font-mono-num whitespace-nowrap">
                   <span className={isPlan ? 'text-[#B45309]' : 'text-[#15803D]'}>

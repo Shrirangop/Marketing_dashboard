@@ -6,15 +6,21 @@ import { OverviewView } from './components/OverviewView';
 import { ConfirmResetModal, Phase2Modal } from './components/Phase2Modal';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
-import { createInitialState } from './data/seedData';
+import { DEFAULT_BENCHMARK_DATASET } from './data/seedData';
 import type {
+  BudgetModelSettings,
   DatasetMode,
   ExecutionTask,
   Experiment,
   NavView,
+  OperationalAssumptions,
   PersistedDashboardState,
 } from './types/growth';
-import { computeDashboardSummary } from './utils/calculations';
+import {
+  computeScenarioDashboard,
+  createSolvedInitialState,
+  solveOptimalAllocation,
+} from './utils/calculations';
 import {
   clearDashboardState,
   loadDashboardState,
@@ -34,8 +40,22 @@ export default function App() {
   }, [state]);
 
   const activeComputed = useMemo(
-    () => computeDashboardSummary(state.datasetMode, state.channelBudgets, state.tasks),
-    [state.datasetMode, state.channelBudgets, state.tasks]
+    () =>
+      computeScenarioDashboard({
+        mode: state.datasetMode,
+        dataset: DEFAULT_BENCHMARK_DATASET,
+        channelBudgets: state.channelBudgets,
+        budgetSettings: state.budgetSettings,
+        operationalAssumptions: state.operationalAssumptions,
+        tasks: state.tasks,
+      }),
+    [
+      state.datasetMode,
+      state.channelBudgets,
+      state.budgetSettings,
+      state.operationalAssumptions,
+      state.tasks,
+    ]
   );
 
   // Budget simulator always evaluates the live 2026 plan model
@@ -43,18 +63,41 @@ export default function App() {
     () =>
       state.datasetMode === 'plan_2026'
         ? activeComputed
-        : computeDashboardSummary('plan_2026', state.channelBudgets, state.tasks),
-    [state.datasetMode, activeComputed, state.channelBudgets, state.tasks]
+        : computeScenarioDashboard({
+            mode: 'plan_2026',
+            dataset: DEFAULT_BENCHMARK_DATASET,
+            channelBudgets: state.channelBudgets,
+            budgetSettings: state.budgetSettings,
+            operationalAssumptions: state.operationalAssumptions,
+            tasks: state.tasks,
+          }),
+    [
+      state.datasetMode,
+      activeComputed,
+      state.channelBudgets,
+      state.budgetSettings,
+      state.operationalAssumptions,
+      state.tasks,
+    ]
   );
 
   const hasCustomEdits = useMemo(() => {
-    const initial = createInitialState();
+    const initial = createSolvedInitialState(DEFAULT_BENCHMARK_DATASET);
     return (
       JSON.stringify(state.channelBudgets) !== JSON.stringify(initial.channelBudgets) ||
+      JSON.stringify(state.budgetSettings) !== JSON.stringify(initial.budgetSettings) ||
+      JSON.stringify(state.operationalAssumptions) !==
+        JSON.stringify(initial.operationalAssumptions) ||
       JSON.stringify(state.experiments) !== JSON.stringify(initial.experiments) ||
       JSON.stringify(state.tasks) !== JSON.stringify(initial.tasks)
     );
-  }, [state.channelBudgets, state.experiments, state.tasks]);
+  }, [
+    state.channelBudgets,
+    state.budgetSettings,
+    state.operationalAssumptions,
+    state.experiments,
+    state.tasks,
+  ]);
 
   const activeExperimentsCount = useMemo(
     () =>
@@ -72,8 +115,152 @@ export default function App() {
     setState((prev) => ({ ...prev, channelBudgets }));
   };
 
-  const handleToggleCapEnforcement = (capEnforcement: boolean) => {
-    setState((prev) => ({ ...prev, capEnforcement }));
+  const handleUpdateBudgetSettings = (
+    nextSettings: BudgetModelSettings,
+    reoptimise = true
+  ) => {
+    setState((prev) => {
+      let nextBudgets = prev.channelBudgets;
+      if (reoptimise) {
+        const marketingBudget = Math.max(0, nextSettings.totalBudget - nextSettings.reserve);
+        const opt = solveOptimalAllocation({
+          dataset: DEFAULT_BENCHMARK_DATASET,
+          marketingBudget,
+          haloPct: nextSettings.haloPct,
+          elasticities: nextSettings.elasticities,
+          lockedChannels: nextSettings.lockedChannels,
+          currentAllocations: prev.channelBudgets,
+          leadCaps: prev.operationalAssumptions.channelLeadCaps,
+          enforceLeadCaps: prev.operationalAssumptions.enforceLeadCaps,
+          roundToRupees: true,
+        });
+        if (opt.feasible) {
+          nextBudgets = opt.allocations;
+        }
+      }
+      return {
+        ...prev,
+        budgetSettings: nextSettings,
+        channelBudgets: nextBudgets,
+      };
+    });
+  };
+
+  const handleToggleChannelLock = (channelId: string) => {
+    setState((prev) => ({
+      ...prev,
+      budgetSettings: {
+        ...prev.budgetSettings,
+        lockedChannels: {
+          ...prev.budgetSettings.lockedChannels,
+          [channelId]: !prev.budgetSettings.lockedChannels[channelId],
+        },
+      },
+    }));
+  };
+
+  const handleRestoreOptimal = () => {
+    setState((prev) => {
+      const unlocked: Record<string, boolean> = {};
+      for (const ch of DEFAULT_BENCHMARK_DATASET.channels) {
+        unlocked[ch.id] = false;
+      }
+      const nextSettings: BudgetModelSettings = {
+        ...prev.budgetSettings,
+        lockedChannels: unlocked,
+      };
+      const marketingBudget = Math.max(0, nextSettings.totalBudget - nextSettings.reserve);
+      const opt = solveOptimalAllocation({
+        dataset: DEFAULT_BENCHMARK_DATASET,
+        marketingBudget,
+        haloPct: nextSettings.haloPct,
+        elasticities: nextSettings.elasticities,
+        lockedChannels: unlocked,
+        leadCaps: prev.operationalAssumptions.channelLeadCaps,
+        enforceLeadCaps: prev.operationalAssumptions.enforceLeadCaps,
+        roundToRupees: true,
+      });
+      return {
+        ...prev,
+        budgetSettings: nextSettings,
+        channelBudgets: opt.feasible ? opt.allocations : prev.channelBudgets,
+      };
+    });
+  };
+
+  const handleReoptimiseRemaining = () => {
+    setState((prev) => {
+      const marketingBudget = Math.max(
+        0,
+        prev.budgetSettings.totalBudget - prev.budgetSettings.reserve
+      );
+      const opt = solveOptimalAllocation({
+        dataset: DEFAULT_BENCHMARK_DATASET,
+        marketingBudget,
+        haloPct: prev.budgetSettings.haloPct,
+        elasticities: prev.budgetSettings.elasticities,
+        lockedChannels: prev.budgetSettings.lockedChannels,
+        currentAllocations: prev.channelBudgets,
+        leadCaps: prev.operationalAssumptions.channelLeadCaps,
+        enforceLeadCaps: prev.operationalAssumptions.enforceLeadCaps,
+        roundToRupees: true,
+      });
+      return {
+        ...prev,
+        channelBudgets: opt.feasible ? opt.allocations : prev.channelBudgets,
+      };
+    });
+  };
+
+  const handleUpdateOperationalAssumptions = (nextOps: OperationalAssumptions) => {
+    setState((prev) => {
+      const capsChanged =
+        JSON.stringify(prev.operationalAssumptions.channelLeadCaps) !==
+          JSON.stringify(nextOps.channelLeadCaps) ||
+        prev.operationalAssumptions.enforceLeadCaps !== nextOps.enforceLeadCaps;
+
+      let nextBudgets = prev.channelBudgets;
+      if (capsChanged) {
+        const marketingBudget = Math.max(
+          0,
+          prev.budgetSettings.totalBudget - prev.budgetSettings.reserve
+        );
+        const opt = solveOptimalAllocation({
+          dataset: DEFAULT_BENCHMARK_DATASET,
+          marketingBudget,
+          haloPct: prev.budgetSettings.haloPct,
+          elasticities: prev.budgetSettings.elasticities,
+          lockedChannels: prev.budgetSettings.lockedChannels,
+          currentAllocations: prev.channelBudgets,
+          leadCaps: nextOps.channelLeadCaps,
+          enforceLeadCaps: nextOps.enforceLeadCaps,
+          roundToRupees: true,
+        });
+        if (opt.feasible) {
+          nextBudgets = opt.allocations;
+        }
+      }
+
+      return {
+        ...prev,
+        operationalAssumptions: nextOps,
+        channelBudgets: nextBudgets,
+      };
+    });
+  };
+
+  const handleApplyTargetResult = (
+    requiredMarketingBudget: number,
+    allocations: Record<string, number>
+  ) => {
+    setState((prev) => ({
+      ...prev,
+      budgetSettings: {
+        ...prev.budgetSettings,
+        totalBudget: requiredMarketingBudget + prev.budgetSettings.reserve,
+      },
+      channelBudgets: allocations,
+    }));
   };
 
   const handleUpdateExperiment = (
@@ -159,6 +346,8 @@ export default function App() {
               channels={activeComputed.channels}
               funnel={activeComputed.funnel}
               liftBreakdown={activeComputed.liftBreakdown}
+              volunteerSummary={activeComputed.volunteerSummary}
+              operationalAssumptions={state.operationalAssumptions}
               onNavigate={setActiveView}
             />
           )}
@@ -168,11 +357,16 @@ export default function App() {
               datasetMode={state.datasetMode}
               onSwitchToPlan={() => handleChangeDataset('plan_2026')}
               channelBudgets={state.channelBudgets}
-              planChannels={planComputed.channels}
-              planSummary={planComputed.summary}
-              capEnforcement={state.capEnforcement}
-              onToggleCapEnforcement={handleToggleCapEnforcement}
+              budgetSettings={state.budgetSettings}
+              operationalAssumptions={state.operationalAssumptions}
+              planComputed={planComputed}
               onUpdateBudgets={handleUpdateBudgets}
+              onUpdateBudgetSettings={handleUpdateBudgetSettings}
+              onToggleChannelLock={handleToggleChannelLock}
+              onRestoreOptimal={handleRestoreOptimal}
+              onReoptimiseRemaining={handleReoptimiseRemaining}
+              onUpdateOperationalAssumptions={handleUpdateOperationalAssumptions}
+              onApplyTargetResult={handleApplyTargetResult}
             />
           )}
 
