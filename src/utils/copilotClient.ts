@@ -56,6 +56,8 @@ export interface RunCopilotQuestionResult {
   answer?: string;
   provider?: CopilotProviderId;
   model?: string;
+  keySlot?: number;
+  fallbackUsed?: boolean;
   toolTraces: CopilotToolCallTrace[];
   sources: string[];
   taskDrafts: CopilotTaskDraft[];
@@ -70,7 +72,7 @@ export async function runCopilotQuestion(params: {
   userMessage: string;
   history: Pick<CopilotChatMessage, 'role' | 'content'>[];
   getSnapshot: () => CopilotWorkspaceSnapshot;
-  provider?: CopilotProviderId;
+  provider?: CopilotProviderId | 'auto';
   model?: string;
   fetcher?: typeof fetch;
   onStepProgress?: (statusLabel: string) => void;
@@ -164,6 +166,8 @@ export async function runCopilotQuestion(params: {
         answer: responseData.answer,
         provider: responseData.provider,
         model: responseData.model,
+        keySlot: responseData.keySlot,
+        fallbackUsed: responseData.fallbackUsed,
         toolTraces,
         sources: Array.from(sourceSet),
         taskDrafts,
@@ -172,7 +176,9 @@ export async function runCopilotQuestion(params: {
 
     if (responseData.kind === 'tool_calls') {
       params.onStepProgress?.(
-        `Executing ${responseData.calls.map((c) => c.name).join(', ')}...`
+        `Running ${responseData.calls.map((c) => c.name).join(', ')} (${responseData.provider} #${
+          responseData.keySlot ?? 1
+        })...`
       );
       const results: { id: string; name: string; response: Record<string, unknown> }[] = [];
 
@@ -197,6 +203,7 @@ export async function runCopilotQuestion(params: {
       }
 
       turnSteps.push({
+        provider: responseData.provider,
         modelTurnPayload: responseData.modelTurnPayload,
         calls: responseData.calls,
         results,

@@ -487,7 +487,7 @@ export function CopilotPanel({
   onNavigate,
 }: CopilotPanelProps) {
   const [serverStatus, setServerStatus] = useState<CopilotServerStatus | null>(null);
-  const [selectedModelKey, setSelectedModelKey] = useState<string>('');
+  const [selectedModelKey, setSelectedModelKey] = useState<string>('auto');
   const [messages, setMessages] = useState<CopilotChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
   const [isSending, setIsSending] = useState(false);
@@ -505,9 +505,6 @@ export function CopilotPanel({
   const loadStatus = async () => {
     const st = await fetchCopilotStatus();
     setServerStatus(st);
-    if (st.available && st.defaultProvider && st.defaultModel) {
-      setSelectedModelKey((prev) => prev || `${st.defaultProvider}::${st.defaultModel}`);
-    }
   };
 
   useEffect(() => {
@@ -556,13 +553,13 @@ export function CopilotPanel({
   }, [activeDatasetId, activeDatasetName]);
 
   const activeProviderAndModel = useMemo<{
-    provider?: CopilotProviderId;
+    provider?: CopilotProviderId | 'auto';
     model?: string;
   }>(() => {
-    if (!selectedModelKey.includes('::')) {
+    if (selectedModelKey === 'auto' || !selectedModelKey.includes('::')) {
       return {
-        provider: serverStatus?.defaultProvider ?? undefined,
-        model: serverStatus?.defaultModel ?? undefined,
+        provider: 'auto',
+        model: undefined,
       };
     }
     const [prov, mdl] = selectedModelKey.split('::');
@@ -570,7 +567,7 @@ export function CopilotPanel({
       provider: prov as CopilotProviderId,
       model: mdl,
     };
-  }, [selectedModelKey, serverStatus]);
+  }, [selectedModelKey]);
 
   const handleSendPrompt = async (promptText: string) => {
     const trimmed = promptText.trim();
@@ -639,6 +636,8 @@ export function CopilotPanel({
         datasetName: activeDatasetName,
         provider: res.provider,
         model: res.model,
+        keySlot: res.keySlot,
+        fallbackUsed: res.fallbackUsed,
         toolTraces: res.toolTraces,
         sources: res.sources,
         taskDrafts: res.taskDrafts,
@@ -808,6 +807,10 @@ export function CopilotPanel({
                 onChange={(e) => setSelectedModelKey(e.target.value)}
                 className="px-2 py-0.5 text-[11px] bg-white border border-slate-200 rounded text-slate-700 focus:outline-2 focus:outline-[#1D4ED8]"
               >
+                <option value="auto">
+                  Auto Waterfall (Groq {serverStatus.keyCounts?.groq ?? 0} → Gemini{' '}
+                  {serverStatus.keyCounts?.gemini ?? 0})
+                </option>
                 {serverStatus.models.map((m) => (
                   <option key={`${m.provider}::${m.id}`} value={`${m.provider}::${m.id}`}>
                     {m.label}
@@ -966,6 +969,11 @@ export function CopilotPanel({
                               {msg.toolTraces.length} analytical tool call
                               {msg.toolTraces.length > 1 ? 's' : ''}
                               {msg.model ? ` · ${msg.model}` : ''}
+                              {msg.provider
+                                ? ` (${msg.provider} #${msg.keySlot ?? 1}${
+                                    msg.fallbackUsed ? ' · fallback' : ''
+                                  })`
+                                : ''}
                             </span>
                           </button>
                           {toolsOpen && (
