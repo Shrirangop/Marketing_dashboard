@@ -523,15 +523,31 @@ export function ExecutionTrackerView({
                           <span className="font-mono-num text-xs text-slate-400 mt-0.5 shrink-0">
                             {task.id}
                           </span>
-                          <span
-                            className={`font-medium ${
-                              task.status === 'Done'
-                                ? 'line-through text-slate-400'
-                                : 'text-slate-900'
-                            }`}
-                          >
-                            {task.title}
-                          </span>
+                          <div className="min-w-0">
+                            <span
+                              className={`font-medium ${
+                                task.status === 'Done'
+                                  ? 'line-through text-slate-400'
+                                  : 'text-slate-900'
+                              }`}
+                            >
+                              {task.title}
+                            </span>
+                            {(task.linkedExperimentId || task.isSimulatedSource) && (
+                              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
+                                {task.linkedExperimentId && (
+                                  <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono-num">
+                                    {task.linkedExperimentId}
+                                  </span>
+                                )}
+                                {task.isSimulatedSource && (
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-100 text-[#B45309] font-medium">
+                                    Simulated evidence
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
                         </div>
                       </td>
                       <td className="py-3 px-3 text-xs text-slate-700 whitespace-nowrap">

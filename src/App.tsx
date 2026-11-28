@@ -15,12 +15,14 @@ import type {
   NavView,
   OperationalAssumptions,
   PersistedDashboardState,
+  SimulatorChangeRecord,
 } from './types/growth';
 import {
   computeScenarioDashboard,
   createSolvedInitialState,
   solveOptimalAllocation,
 } from './utils/calculations';
+import { resolveExperimentWithCampaignRecords } from './utils/experiments';
 import {
   clearDashboardState,
   loadDashboardState,
@@ -81,6 +83,14 @@ export default function App() {
     ]
   );
 
+  const resolvedExperiments = useMemo(
+    () =>
+      state.experiments.map((exp) =>
+        resolveExperimentWithCampaignRecords(exp, state.campaignRecords)
+      ),
+    [state.experiments, state.campaignRecords]
+  );
+
   const hasCustomEdits = useMemo(() => {
     const initial = createSolvedInitialState(DEFAULT_BENCHMARK_DATASET);
     return (
@@ -100,11 +110,8 @@ export default function App() {
   ]);
 
   const activeExperimentsCount = useMemo(
-    () =>
-      state.experiments.filter(
-        (e) => e.status === 'Active' || e.status === 'Testing'
-      ).length,
-    [state.experiments]
+    () => resolvedExperiments.filter((e) => e.status === 'Running').length,
+    [resolvedExperiments]
   );
 
   const handleChangeDataset = (mode: DatasetMode) => {
@@ -146,13 +153,81 @@ export default function App() {
     });
   };
 
-  const handleUpdateOperationalAssumptions = (
-    nextOps: OperationalAssumptions,
-    reoptimise = false
-  ) => {
+  const handleToggleChannelLock = (channelId: string) => {
+    setState((prev) => ({
+      ...prev,
+      budgetSettings: {
+        ...prev.budgetSettings,
+        lockedChannels: {
+          ...prev.budgetSettings.lockedChannels,
+          [channelId]: !prev.budgetSettings.lockedChannels[channelId],
+        },
+      },
+    }));
+  };
+
+  const handleRestoreOptimal = () => {
     setState((prev) => {
+      const clearedLocks = Object.fromEntries(
+        Object.keys(prev.budgetSettings.lockedChannels).map((id) => [id, false])
+      );
+      const nextSettings: BudgetModelSettings = {
+        ...prev.budgetSettings,
+        lockedChannels: clearedLocks,
+      };
+      const marketingBudget = Math.max(0, nextSettings.totalBudget - nextSettings.reserve);
+      const opt = solveOptimalAllocation({
+        dataset: DEFAULT_BENCHMARK_DATASET,
+        marketingBudget,
+        haloPct: nextSettings.haloPct,
+        elasticities: nextSettings.elasticities,
+        lockedChannels: clearedLocks,
+        currentAllocations: prev.channelBudgets,
+        leadCaps: prev.operationalAssumptions.channelLeadCaps,
+        enforceLeadCaps: prev.operationalAssumptions.enforceLeadCaps,
+        roundToRupees: true,
+      });
+      return {
+        ...prev,
+        budgetSettings: nextSettings,
+        channelBudgets: opt.feasible ? opt.allocations : prev.channelBudgets,
+      };
+    });
+  };
+
+  const handleReoptimiseRemaining = () => {
+    setState((prev) => {
+      const marketingBudget = Math.max(
+        0,
+        prev.budgetSettings.totalBudget - prev.budgetSettings.reserve
+      );
+      const opt = solveOptimalAllocation({
+        dataset: DEFAULT_BENCHMARK_DATASET,
+        marketingBudget,
+        haloPct: prev.budgetSettings.haloPct,
+        elasticities: prev.budgetSettings.elasticities,
+        lockedChannels: prev.budgetSettings.lockedChannels,
+        currentAllocations: prev.channelBudgets,
+        leadCaps: prev.operationalAssumptions.channelLeadCaps,
+        enforceLeadCaps: prev.operationalAssumptions.enforceLeadCaps,
+        roundToRupees: true,
+      });
+      return {
+        ...prev,
+        channelBudgets: opt.feasible ? opt.allocations : prev.channelBudgets,
+      };
+    });
+  };
+
+  const handleUpdateOperationalAssumptions = (nextOps: OperationalAssumptions) => {
+    setState((prev) => {
+      const capsChanged =
+        JSON.stringify(nextOps.channelLeadCaps) !==
+          JSON.stringify(prev.operationalAssumptions.channelLeadCaps) ||
+        nextOps.enforceLeadCaps !== prev.operationalAssumptions.enforceLeadCaps;
+
       let nextBudgets = prev.channelBudgets;
-      if (reoptimise) {
+      if (capsChanged) {
         const marketingBudget = Math.max(
           0,
           prev.budgetSettings.totalBudget - prev.budgetSettings.reserve
@@ -180,15 +255,88 @@ export default function App() {
     });
   };
 
-  const handleUpdateExperiment = (
-    id: string,
-    patch: Partial<Pick<Experiment, 'status' | 'decisionNotes'>>
+  const handleApplyTargetResult = (
+    requiredMarketingBudget: number,
+    allocations: Record<string, number>
   ) => {
     setState((prev) => ({
       ...prev,
+      budgetSettings: {
+        ...prev.budgetSettings,
+        totalBudget: requiredMarketingBudget + prev.budgetSettings.reserve,
+      },
+      channelBudgets: allocations,
+    }));
+  };
+
+  const handleSaveExperiment = (updated: Experiment) => {
+    setState((prev) => ({
+      ...prev,
       experiments: prev.experiments.map((exp) =>
-        exp.id === id ? { ...exp, ...patch } : exp
+        exp.id === updated.id ? updated : exp
       ),
+    }));
+  };
+
+  const handleCreateExperiment = (created: Experiment) => {
+    setState((prev) => ({
+      ...prev,
+      experiments: [...prev.experiments, created],
+    }));
+  };
+
+  const handleCreateLinkedTask = (
+    experimentId: string,
+    taskInput: Omit<ExecutionTask, 'id'>
+  ): string => {
+    let createdId = '';
+    setState((prev) => {
+      const existingNums = prev.tasks
+        .map((t) => {
+          const match = /^T-(\d+)$/.exec(t.id);
+          return match ? Number(match[1]) : 0;
+        })
+        .filter((n) => Number.isFinite(n));
+      const nextNum = existingNums.length > 0 ? Math.max(...existingNums) + 1 : 1;
+      const nextId = `T-${String(nextNum).padStart(2, '0')}`;
+      createdId = nextId;
+
+      const newTask: ExecutionTask = {
+        id: nextId,
+        ...taskInput,
+        linkedExperimentId: experimentId,
+      };
+
+      return {
+        ...prev,
+        tasks: [...prev.tasks, newTask],
+        experiments: prev.experiments.map((exp) =>
+          exp.id === experimentId
+            ? {
+                ...exp,
+                linkedTaskIds: exp.linkedTaskIds.includes(nextId)
+                  ? exp.linkedTaskIds
+                  : [...exp.linkedTaskIds, nextId],
+              }
+            : exp
+        ),
+      };
+    });
+    return createdId;
+  };
+
+  const handleApplyExperimentToSimulator = (
+    updatedExperiment: Experiment,
+    nextOps: OperationalAssumptions,
+    changeRecord: SimulatorChangeRecord
+  ) => {
+    setState((prev) => ({
+      ...prev,
+      operationalAssumptions: nextOps,
+      experiments: prev.experiments.map((exp) =>
+        exp.id === updatedExperiment.id ? updatedExperiment : exp
+      ),
+      simulatorChanges: [changeRecord, ...prev.simulatorChanges],
     }));
   };
 
@@ -223,6 +371,10 @@ export default function App() {
     setState((prev) => ({
       ...prev,
       tasks: prev.tasks.filter((t) => t.id !== id),
+      experiments: prev.experiments.map((exp) => ({
+        ...exp,
+        linkedTaskIds: exp.linkedTaskIds.filter((tid) => tid !== id),
+      })),
     }));
   };
 
@@ -263,6 +415,8 @@ export default function App() {
               channels={activeComputed.channels}
               funnel={activeComputed.funnel}
               liftBreakdown={activeComputed.liftBreakdown}
+              volunteerSummary={activeComputed.volunteerSummary}
+              operationalAssumptions={state.operationalAssumptions}
               onNavigate={setActiveView}
             />
           )}
@@ -274,21 +428,29 @@ export default function App() {
               channelBudgets={state.channelBudgets}
               budgetSettings={state.budgetSettings}
               operationalAssumptions={state.operationalAssumptions}
-              planChannels={planComputed.channels}
-              planSummary={planComputed.summary}
-              optimisation={planComputed.optimisation}
-              haloSensitivity={planComputed.haloSensitivity}
-              volunteerSummary={planComputed.volunteerSummary}
+              planComputed={planComputed}
               onUpdateBudgets={handleUpdateBudgets}
               onUpdateBudgetSettings={handleUpdateBudgetSettings}
+              onToggleChannelLock={handleToggleChannelLock}
+              onRestoreOptimal={handleRestoreOptimal}
+              onReoptimiseRemaining={handleReoptimiseRemaining}
               onUpdateOperationalAssumptions={handleUpdateOperationalAssumptions}
+              onApplyTargetResult={handleApplyTargetResult}
             />
           )}
 
           {activeView === 'experiments' && (
             <ExperimentsView
-              experiments={state.experiments}
-              onUpdateExperiment={handleUpdateExperiment}
+              activeDatasetId={state.activeDatasetId}
+              experiments={resolvedExperiments}
+              tasks={state.tasks}
+              operationalAssumptions={state.operationalAssumptions}
+              simulatorChannels={planComputed.channels}
+              simulatorChanges={state.simulatorChanges}
+              onSaveExperiment={handleSaveExperiment}
+              onCreateExperiment={handleCreateExperiment}
+              onCreateLinkedTask={handleCreateLinkedTask}
+              onApplyToSimulator={handleApplyExperimentToSimulator}
             />
           )}
 
