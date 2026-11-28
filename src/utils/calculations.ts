@@ -143,6 +143,8 @@ export function createSolvedInitialState(
   return {
     ...base,
     activeDatasetId: dataset.id,
+    activeScenarioId: 'preset_base',
+    savedScenarios: [],
     budgetSettings,
     operationalAssumptions,
     channelBudgets,
@@ -156,6 +158,8 @@ export function createSolvedInitialState(
         tasks,
         campaignRecords: [],
         simulatorChanges: [],
+        savedScenarios: [],
+        activeScenarioId: 'preset_base',
         datasetMode: 'plan_2026',
         channelBudgets,
         budgetSettings,
