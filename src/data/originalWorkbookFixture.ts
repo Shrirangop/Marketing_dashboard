@@ -38,12 +38,12 @@ const CHANNEL_SPECS: ChannelAllocationSpec[] = [
     ownerName: 'Aarav Sharma',
     ownerId: 'OWN-01',
     spend: 42_000,
-    leads: 720,
-    registrations: 580,
-    confirmed: 520,
+    leads: 600,
+    registrations: 520,
+    confirmed: 480,
     verifiedAttendees: 390,
     gateLosses: 60,
-    unresolvedWaitlist: 18,
+    unresolvedWaitlist: 12,
   },
   {
     campaignId: 'CMP-02',
@@ -53,12 +53,12 @@ const CHANNEL_SPECS: ChannelAllocationSpec[] = [
     ownerName: 'Nisha Rao',
     ownerId: 'OWN-02',
     spend: 93_000,
-    leads: 650,
-    registrations: 500,
-    confirmed: 445,
+    leads: 960,
+    registrations: 680,
+    confirmed: 580,
     verifiedAttendees: 340,
     gateLosses: 0,
-    unresolvedWaitlist: 16,
+    unresolvedWaitlist: 29,
   },
   {
     campaignId: 'CMP-03',
@@ -68,12 +68,12 @@ const CHANNEL_SPECS: ChannelAllocationSpec[] = [
     ownerName: 'Riya Kapoor',
     ownerId: 'OWN-03',
     spend: 59_000,
-    leads: 340,
-    registrations: 260,
-    confirmed: 230,
+    leads: 490,
+    registrations: 350,
+    confirmed: 290,
     verifiedAttendees: 175,
     gateLosses: 0,
-    unresolvedWaitlist: 8,
+    unresolvedWaitlist: 18,
   },
   {
     campaignId: 'CMP-04',
@@ -83,12 +83,12 @@ const CHANNEL_SPECS: ChannelAllocationSpec[] = [
     ownerName: 'Meera Iyer',
     ownerId: 'OWN-04',
     spend: 31_000,
-    leads: 670,
-    registrations: 545,
-    confirmed: 490,
+    leads: 500,
+    registrations: 450,
+    confirmed: 420,
     verifiedAttendees: 385,
     gateLosses: 0,
-    unresolvedWaitlist: 17,
+    unresolvedWaitlist: 9,
   },
   {
     campaignId: 'CMP-05',
@@ -98,12 +98,12 @@ const CHANNEL_SPECS: ChannelAllocationSpec[] = [
     ownerName: 'Karan Mehta',
     ownerId: 'OWN-05',
     spend: 19_000,
-    leads: 475,
-    registrations: 390,
-    confirmed: 350,
+    leads: 410,
+    registrations: 350,
+    confirmed: 320,
     verifiedAttendees: 275,
     gateLosses: 0,
-    unresolvedWaitlist: 13,
+    unresolvedWaitlist: 9,
   },
   {
     campaignId: 'CMP-06',
@@ -113,12 +113,12 @@ const CHANNEL_SPECS: ChannelAllocationSpec[] = [
     ownerName: 'Dev Malhotra',
     ownerId: 'OWN-06',
     spend: 14_000,
-    leads: 345,
-    registrations: 280,
-    confirmed: 250,
+    leads: 290,
+    registrations: 250,
+    confirmed: 225,
     verifiedAttendees: 195,
     gateLosses: 0,
-    unresolvedWaitlist: 9,
+    unresolvedWaitlist: 7,
   },
   {
     campaignId: 'CMP-07',
@@ -128,12 +128,12 @@ const CHANNEL_SPECS: ChannelAllocationSpec[] = [
     ownerName: 'Arjun Verma',
     ownerId: 'OWN-07',
     spend: 16_000,
-    leads: 300,
-    registrations: 245,
-    confirmed: 215,
+    leads: 250,
+    registrations: 200,
+    confirmed: 185,
     verifiedAttendees: 165,
     gateLosses: 0,
-    unresolvedWaitlist: 7,
+    unresolvedWaitlist: 4,
   },
 ];
 
@@ -210,19 +210,12 @@ function buildOriginalProtectedDataset(): NormalizedWorkbookDataset {
   const registrationHistory: RegistrationHistoryRecord[] = [];
   const checkIns: CheckInRecord[] = [];
 
-  // Cancelled counts per campaign summing to 183, interested summing to 29
-  const cancelledCounts = [28, 29, 17, 32, 23, 18, 36]; // sum = 183? Wait: 28+29=57+17=74+32=106+23=129+18=147+36=183!
-  // Let's check remaining interested per campaign: leads - confirmed - waitlist - cancelled:
-  // CMP-01: reg 580 - 520 conf - 18 wait - 28 canc = 14? Wait total interested = 29 across all 7!
-  // Let's verify exact sum of non-confirmed:
-  // Reg 2,800 - Conf 2,500 = 300. Waitlist = 88, Cancelled = 183 => 300 - 88 - 183 = 29 interested!
   // Per channel reg - conf:
-  // C01: 580-520=60; C02: 500-445=55; C03: 260-230=30; C04: 545-490=55; C05: 390-350=40; C06: 280-250=30; C07: 245-215=30 (sum = 300)
-  // Per channel waitlist: 18, 16, 8, 17, 13, 9, 7 (sum = 88)
-  // Remaining (cancelled + interested):
-  // C01: 42; C02: 39; C03: 22; C04: 38; C05: 27; C06: 21; C07: 23 (sum = 212 = 183 + 29)
-  const interestedCounts = [5, 5, 4, 5, 4, 3, 3]; // sum = 29
-  const exactCancelledCounts = [37, 34, 18, 33, 23, 18, 20]; // 37+34+18+33+23+18+20 = 183!
+  // C01: 520-480=40; C02: 680-580=100; C03: 350-290=60; C04: 450-420=30; C05: 350-320=30; C06: 250-225=25; C07: 200-185=15 (sum = 300)
+  // Per channel waitlist: 12, 29, 18, 9, 9, 7, 4 (sum = 88)
+  // Remaining (cancelled + interested = 212 = 183 + 29)
+  const interestedCounts = [4, 9, 6, 3, 3, 2, 2]; // sum = 29
+  const exactCancelledCounts = [24, 62, 36, 18, 18, 16, 9]; // sum = 183
 
   let personSeq = 1;
   let engSeq = 1;
@@ -537,8 +530,8 @@ function buildOriginalProtectedDataset(): NormalizedWorkbookDataset {
     targets: [
       {
         effective_at: `2025-01-15T00:00:00${TZ}`,
-        identified_external_people_goal: 3_000,
-        registration_goal: 2_400,
+        identified_external_people_goal: 3_200,
+        registration_goal: 2_800,
         unique_external_visitors_goal: 1_800,
         marketing_budget_inr: 240_000,
         target_version: 'v1_initial',
@@ -546,7 +539,7 @@ function buildOriginalProtectedDataset(): NormalizedWorkbookDataset {
       {
         effective_at: `2025-03-15T00:00:00${TZ}`,
         identified_external_people_goal: 3_600,
-        registration_goal: 2_900,
+        registration_goal: 3_200,
         unique_external_visitors_goal: 2_200,
         marketing_budget_inr: 300_000,
         target_version: 'v2_revised',

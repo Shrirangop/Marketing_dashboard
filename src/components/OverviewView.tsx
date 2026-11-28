@@ -20,6 +20,7 @@ import { DEFAULT_BENCHMARK_DATASET, HISTORICAL_AUDIT } from '../data/seedData';
 import type {
   ActiveCampaignSummaryMetrics,
   HistoricalSnapshotMetrics,
+  NormalizedWorkbookDataset,
 } from '../types/dataFoundation';
 import type {
   BenchmarkDataset,
@@ -37,10 +38,14 @@ import {
   formatNumber,
   formatSignedNumber,
 } from '../utils/calculations';
+import { HistoricalOverviewPanel } from './HistoricalOverviewPanel';
 
 interface OverviewViewProps {
   datasetMode: DatasetMode;
   benchmarkDataset?: BenchmarkDataset;
+  historicalDataset?: NormalizedWorkbookDataset;
+  asOfDate?: string;
+  onChangeAsOfDate?: (asOfDate: string) => void;
   historicalMetrics?: HistoricalSnapshotMetrics;
   activeCampaignSummary?: ActiveCampaignSummaryMetrics;
   summary: DashboardSummary;
@@ -59,6 +64,9 @@ const FUNNEL_BAR_COLORS = ['#94A3B8', '#64748B', '#3B82F6', '#1D4ED8'];
 export function OverviewView({
   datasetMode,
   benchmarkDataset = DEFAULT_BENCHMARK_DATASET,
+  historicalDataset,
+  asOfDate,
+  onChangeAsOfDate,
   historicalMetrics,
   activeCampaignSummary,
   summary,
@@ -74,6 +82,20 @@ export function OverviewView({
   const [selectedStageIndex, setSelectedStageIndex] = useState<number>(3);
 
   const isPlan = datasetMode === 'plan_2026';
+
+  if (!isPlan && historicalDataset) {
+    return (
+      <HistoricalOverviewPanel
+        dataset={historicalDataset}
+        asOfDate={
+          asOfDate ??
+          historicalMetrics?.asOfDate ??
+          historicalDataset.event.history_end.slice(0, 10)
+        }
+        onChangeAsOfDate={onChangeAsOfDate ?? (() => {})}
+      />
+    );
+  }
   const isDefaultProject = benchmarkDataset.id === DEFAULT_BENCHMARK_DATASET.id;
 
   const handleSort = (key: SortKey) => {

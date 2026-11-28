@@ -121,8 +121,8 @@ export default function App() {
   );
 
   const activeBenchmarkDataset = useMemo(
-    () => deriveBenchmarkDataset(activeWorkbookDataset, activeAsOfDate),
-    [activeWorkbookDataset, activeAsOfDate]
+    () => deriveBenchmarkDataset(activeWorkbookDataset),
+    [activeWorkbookDataset]
   );
 
   const activeComputed = useMemo(
@@ -549,6 +549,9 @@ export default function App() {
             <OverviewView
               datasetMode={state.datasetMode}
               benchmarkDataset={activeBenchmarkDataset}
+              historicalDataset={activeWorkbookDataset}
+              asOfDate={activeAsOfDate}
+              onChangeAsOfDate={handleChangeAsOfDate}
               historicalMetrics={historicalMetrics}
               activeCampaignSummary={activeCampaignSummary}
               summary={activeComputed.summary}
