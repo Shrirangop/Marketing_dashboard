@@ -48,7 +48,7 @@ const CHANNEL_SPECS: ChannelAllocationSpec[] = [
     confirmed: 480,
     verifiedAttendees: 390,
     gateLosses: 60,
-    unresolvedWaitlist: 12,
+    unresolvedWaitlist: 13,
   },
   {
     campaignId: 'CMP-02',
@@ -63,7 +63,7 @@ const CHANNEL_SPECS: ChannelAllocationSpec[] = [
     confirmed: 580,
     verifiedAttendees: 340,
     gateLosses: 0,
-    unresolvedWaitlist: 29,
+    unresolvedWaitlist: 30,
   },
   {
     campaignId: 'CMP-03',
@@ -123,7 +123,7 @@ const CHANNEL_SPECS: ChannelAllocationSpec[] = [
     confirmed: 225,
     verifiedAttendees: 195,
     gateLosses: 0,
-    unresolvedWaitlist: 7,
+    unresolvedWaitlist: 6,
   },
   {
     campaignId: 'CMP-07',
@@ -138,7 +138,7 @@ const CHANNEL_SPECS: ChannelAllocationSpec[] = [
     confirmed: 185,
     verifiedAttendees: 165,
     gateLosses: 0,
-    unresolvedWaitlist: 4,
+    unresolvedWaitlist: 3,
   },
 ];
 
@@ -217,10 +217,10 @@ function buildOriginalProtectedDataset(): NormalizedWorkbookDataset {
 
   // Per channel reg - conf:
   // C01: 520-480=40; C02: 680-580=100; C03: 350-290=60; C04: 450-420=30; C05: 350-320=30; C06: 250-225=25; C07: 200-185=15 (sum = 300)
-  // Per channel waitlist: 12, 29, 18, 9, 9, 7, 4 (sum = 88)
+  // Per channel waitlist: 13, 30, 18, 9, 9, 6, 3 (sum = 88)
   // Remaining (cancelled + interested = 212 = 183 + 29)
   const interestedCounts = [4, 9, 6, 3, 3, 2, 2]; // sum = 29
-  const exactCancelledCounts = [24, 62, 36, 18, 18, 16, 9]; // sum = 183
+  const exactCancelledCounts = [23, 61, 36, 18, 18, 17, 10]; // sum = 183
 
   let personSeq = 1;
   let engSeq = 1;

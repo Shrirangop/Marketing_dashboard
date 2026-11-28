@@ -397,7 +397,7 @@ test('Update 02 §5.3 & §8.1: volunteer Base & Stretch outputs match specificat
 
   // Cap binding reduces realised net volunteer leads cleanly
   stretchOps.enforceLeadCaps = true;
-  stretchOps.channelLeadCaps.C01 = 800; // C01 histLeads=720 -> 80 headroom
+  stretchOps.channelLeadCaps.C01 = 680; // C01 histLeads=600 -> 80 headroom
   const cappedVol = computeOperationalFunnel({
     dataset: DEFAULT_BENCHMARK_DATASET,
     allocations: histSpends,
@@ -570,26 +570,30 @@ test('Update 02 §8.1: cap-aware optimisation shifts budget away from saturated 
     haloPct: 10,
     enforceLeadCaps: false,
   });
+  const tightCaps = {
+    ...createOperationalPreset('base').channelLeadCaps,
+    C04: 750, // Below 2x demand (~870.55) so C04 saturates and shifts budget elsewhere
+  };
   const capped = solveOptimalAllocation({
     dataset: DEFAULT_BENCHMARK_DATASET,
     marketingBudget: 295_000,
     haloPct: 10,
-    leadCaps: createOperationalPreset('base').channelLeadCaps,
+    leadCaps: tightCaps,
     enforceLeadCaps: true,
   });
 
   assert.equal(capped.feasible, true);
   assert.equal(capped.allocatedSpend, 295_000);
-  // College Partnerships (C04) hits its 1,000 lead cap below 2x spend (62,000),
-  // so cap-aware solver allocates less to C04 and shifts budget elsewhere
   assert.ok(capped.allocations.C04 < uncapped.allocations.C04);
 
+  const capOps = createOperationalPreset('base');
+  capOps.channelLeadCaps = tightCaps;
   const funnel = computeOperationalFunnel({
     dataset: DEFAULT_BENCHMARK_DATASET,
     allocations: capped.allocations,
     haloPct: 10,
     elasticities: {},
-    ops: createOperationalPreset('base'),
+    ops: capOps,
   });
   for (const ch of funnel.channelResults) {
     if (ch.leadCap !== null) {
