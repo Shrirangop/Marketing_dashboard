@@ -73,7 +73,7 @@ export function Sidebar({
           const isActive = activeView === item.id;
           let countHint: string | null = null;
           if (item.id === 'experiments') {
-            countHint = `${activeExperimentsCount} live`;
+            countHint = `${activeExperimentsCount} running`;
           } else if (item.id === 'tasks') {
             countHint = `${completedTasks}/${totalTasks}`;
           }

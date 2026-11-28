@@ -1,18 +1,25 @@
 import {
   DEFAULT_BENCHMARK_DATASET,
   createDefaultBudgetSettings,
+  createEmptyMeasurement,
+  createExperimentsForDataset,
   createOperationalPreset,
 } from '../data/seedData';
 import type {
+  BenchmarkDataset,
   BudgetModelSettings,
+  CampaignRecordSnapshot,
   DatasetMode,
   ExecutionTask,
   Experiment,
+  ExperimentMeasurement,
   ExperimentStatus,
   OperationalAssumptions,
   OperationalPreset,
   PersistedDashboardState,
   PlannerMode,
+  ProjectScopedRecords,
+  SimulatorChangeRecord,
   TargetBasis,
   TaskStatus,
 } from '../types/growth';
@@ -23,15 +30,164 @@ import {
   validateOperationalAssumptions,
 } from './calculations';
 
-export const STORAGE_KEY = 'risa_campusfest_mumbai_state_v2';
-const LEGACY_STORAGE_KEY = 'risa_campusfest_mumbai_state_v1';
+export const STORAGE_KEY = 'risa_campusfest_mumbai_state_v3';
+const LEGACY_STORAGE_KEYS = [
+  'risa_campusfest_mumbai_state_v2',
+  'risa_campusfest_mumbai_state_v1',
+];
 
 const VALID_MODES: DatasetMode[] = ['plan_2026', 'historical_2025'];
-const VALID_EXP_STATUSES: ExperimentStatus[] = ['Active', 'Testing', 'Planned', 'Scaled', 'Stopped'];
+const VALID_EXP_STATUSES: ExperimentStatus[] = ['Draft', 'Planned', 'Running', 'Paused', 'Completed'];
 const VALID_TASK_STATUSES: TaskStatus[] = ['To Do', 'In Progress', 'Done', 'Blocked'];
 const VALID_PLANNER_MODES: PlannerMode[] = ['budget_led', 'target_led'];
 const VALID_TARGET_BASES: TargetBasis[] = ['total_verified', 'campaign_attributed'];
 const VALID_PRESETS: OperationalPreset[] = ['base', 'stretch', 'custom'];
+
+function normalizeLegacyStatus(raw: unknown, fallback: ExperimentStatus): ExperimentStatus {
+  if (VALID_EXP_STATUSES.includes(raw as ExperimentStatus)) {
+    return raw as ExperimentStatus;
+  }
+  if (raw === 'Active' || raw === 'Testing') return 'Running';
+  if (raw === 'Scaled' || raw === 'Stopped') return 'Completed';
+  return fallback;
+}
+
+function mergeMeasurement(raw: Partial<ExperimentMeasurement> | undefined): ExperimentMeasurement {
+  const empty = createEmptyMeasurement();
+  if (!raw || typeof raw !== 'object') return empty;
+  return {
+    ...empty,
+    ...raw,
+    secondaryIndicators: {
+      ...empty.secondaryIndicators,
+      ...(raw.secondaryIndicators && typeof raw.secondaryIndicators === 'object'
+        ? raw.secondaryIndicators
+        : {}),
+    },
+  };
+}
+
+function mergeExperiments(
+  rawList: unknown,
+  fallbackList: Experiment[],
+  datasetId: string
+): Experiment[] {
+  if (!Array.isArray(rawList) || rawList.length === 0) {
+    return fallbackList.map((e) => ({ ...e, datasetId }));
+  }
+
+  const fallbackById = new Map(fallbackList.map((e) => [e.id, e]));
+  return rawList
+    .filter((item): item is Partial<Experiment> => Boolean(item && typeof item === 'object'))
+    .map((exp, idx) => {
+      const id = typeof exp.id === 'string' ? exp.id : `EXP-${String(idx + 1).padStart(2, '0')}`;
+      const seed = fallbackById.get(id);
+      const isDefault = typeof exp.isDefault === 'boolean' ? exp.isDefault : Boolean(seed);
+      const kind = exp.kind ?? seed?.kind ?? 'manual_numeric';
+      const direction =
+        exp.direction === 'lower_is_better' || exp.direction === 'higher_is_better'
+          ? exp.direction
+          : seed?.direction ?? 'higher_is_better';
+      const scaleThreshold =
+        typeof exp.scaleThreshold === 'number' && Number.isFinite(exp.scaleThreshold)
+          ? exp.scaleThreshold
+          : seed?.scaleThreshold ?? 80;
+      const stopBoundary =
+        typeof exp.stopBoundary === 'number' && Number.isFinite(exp.stopBoundary)
+          ? exp.stopBoundary
+          : seed?.stopBoundary ?? 50;
+
+      return {
+        id,
+        datasetId: typeof exp.datasetId === 'string' ? exp.datasetId : datasetId,
+        isDefault,
+        kind,
+        name: typeof exp.name === 'string' ? exp.name : seed?.name ?? 'Custom experiment',
+        hypothesis: typeof exp.hypothesis === 'string' ? exp.hypothesis : seed?.hypothesis ?? '',
+        strategyLabel:
+          typeof exp.strategyLabel === 'string' ? exp.strategyLabel : seed?.strategyLabel ?? 'Custom',
+        linkedChannels:
+          typeof exp.linkedChannels === 'string'
+            ? exp.linkedChannels
+            : seed?.linkedChannels ?? 'All',
+        owner: typeof exp.owner === 'string' ? exp.owner : seed?.owner ?? '',
+        startDate: typeof exp.startDate === 'string' ? exp.startDate : seed?.startDate ?? '',
+        reviewDate: typeof exp.reviewDate === 'string' ? exp.reviewDate : seed?.reviewDate ?? '',
+        endDate: typeof exp.endDate === 'string' ? exp.endDate : seed?.endDate ?? '',
+        status: normalizeLegacyStatus(exp.status, seed?.status ?? 'Planned'),
+        kpi: typeof exp.kpi === 'string' ? exp.kpi : seed?.kpi ?? 'Custom KPI',
+        kpiUnit: typeof exp.kpiUnit === 'string' ? exp.kpiUnit : seed?.kpiUnit ?? '',
+        baselineDefinition:
+          typeof exp.baselineDefinition === 'string'
+            ? exp.baselineDefinition
+            : seed?.baselineDefinition ?? '',
+        direction,
+        scaleThreshold,
+        stopBoundary,
+        scaleCriteria:
+          typeof exp.scaleCriteria === 'string' ? exp.scaleCriteria : seed?.scaleCriteria ?? '',
+        stopCriteria:
+          typeof exp.stopCriteria === 'string' ? exp.stopCriteria : seed?.stopCriteria ?? '',
+        minSampleSize:
+          exp.minSampleSize === null
+            ? null
+            : typeof exp.minSampleSize === 'number' && Number.isFinite(exp.minSampleSize)
+            ? exp.minSampleSize
+            : seed?.minSampleSize ?? null,
+        minSampleUnit:
+          typeof exp.minSampleUnit === 'string'
+            ? exp.minSampleUnit
+            : seed?.minSampleUnit ?? 'samples',
+        minObservationDays:
+          exp.minObservationDays === null
+            ? null
+            : typeof exp.minObservationDays === 'number' && Number.isFinite(exp.minObservationDays)
+            ? exp.minObservationDays
+            : seed?.minObservationDays ?? null,
+        measurement: mergeMeasurement(exp.measurement),
+        decisionNotes:
+          typeof exp.decisionNotes === 'string' ? exp.decisionNotes : seed?.decisionNotes ?? '',
+        latestDecision: exp.latestDecision ?? null,
+        linkedTaskIds: Array.isArray(exp.linkedTaskIds)
+          ? exp.linkedTaskIds.filter((t): t is string => typeof t === 'string')
+          : [],
+        decisionLog: Array.isArray(exp.decisionLog) ? exp.decisionLog : [],
+        unavailableReason:
+          typeof exp.unavailableReason === 'string'
+            ? exp.unavailableReason
+            : seed?.unavailableReason ?? null,
+      };
+    });
+}
+
+function mergeTasks(rawList: unknown, fallbackList: ExecutionTask[]): ExecutionTask[] {
+  if (!Array.isArray(rawList)) return fallbackList;
+  return rawList
+    .filter(
+      (t): t is Partial<ExecutionTask> =>
+        Boolean(
+          t &&
+            typeof t === 'object' &&
+            typeof (t as ExecutionTask).id === 'string' &&
+            typeof (t as ExecutionTask).title === 'string'
+        )
+    )
+    .map((t) => ({
+      id: t.id!,
+      title: t.title!,
+      owner: typeof t.owner === 'string' ? t.owner : 'Unassigned',
+      dueDate: typeof t.dueDate === 'string' ? t.dueDate : '',
+      campaign: typeof t.campaign === 'string' ? t.campaign : 'Operations',
+      status: VALID_TASK_STATUSES.includes(t.status as TaskStatus)
+        ? (t.status as TaskStatus)
+        : 'To Do',
+      impactNotes: typeof t.impactNotes === 'string' ? t.impactNotes : '',
+      linkedExperimentId:
+        typeof t.linkedExperimentId === 'string' ? t.linkedExperimentId : undefined,
+      isSimulatedSource:
+        typeof t.isSimulatedSource === 'boolean' ? t.isSimulatedSource : undefined,
+    }));
+}
 
 function sanitizeBudgetSettings(
   raw: Partial<BudgetModelSettings> | undefined,
@@ -212,16 +368,83 @@ function sanitizeOperationalAssumptions(
   return validateOperationalAssumptions(candidate).valid ? candidate : fallback;
 }
 
-export function loadDashboardState(): PersistedDashboardState {
+/**
+ * Switches active project/dataset without leaking experiments, tasks,
+ * campaign records, or simulator change logs across datasets (§6, E16).
+ */
+export function switchDatasetWorkspace(
+  state: PersistedDashboardState,
+  targetDataset: BenchmarkDataset
+): PersistedDashboardState {
+  const currentId = state.activeDatasetId;
+  const savedProjects: Record<string, ProjectScopedRecords> = {
+    ...(state.projectRecordsByDataset ?? {}),
+    [currentId]: {
+      experiments: state.experiments,
+      tasks: state.tasks,
+      campaignRecords: state.campaignRecords,
+      simulatorChanges: state.simulatorChanges,
+    },
+  };
+
+  if (targetDataset.id === currentId) {
+    return {
+      ...state,
+      projectRecordsByDataset: savedProjects,
+    };
+  }
+
+  const existingTarget = savedProjects[targetDataset.id];
+  const nextRecords: ProjectScopedRecords = existingTarget
+    ? {
+        experiments: existingTarget.experiments,
+        tasks: existingTarget.tasks,
+        campaignRecords: existingTarget.campaignRecords,
+        simulatorChanges: existingTarget.simulatorChanges,
+      }
+    : {
+        experiments: createExperimentsForDataset(targetDataset),
+        tasks: [],
+        campaignRecords: [],
+        simulatorChanges: [],
+      };
+
+  return {
+    ...state,
+    activeDatasetId: targetDataset.id,
+    experiments: nextRecords.experiments,
+    tasks: nextRecords.tasks,
+    campaignRecords: nextRecords.campaignRecords,
+    simulatorChanges: nextRecords.simulatorChanges,
+    projectRecordsByDataset: {
+      ...savedProjects,
+      [targetDataset.id]: nextRecords,
+    },
+  };
+}
+
+export function loadDashboardState(storageKey = STORAGE_KEY): PersistedDashboardState {
   const fallback = createSolvedInitialState(DEFAULT_BENCHMARK_DATASET);
   if (typeof window === 'undefined') return fallback;
 
   try {
-    const raw =
-      window.localStorage.getItem(STORAGE_KEY) ??
-      window.localStorage.getItem(LEGACY_STORAGE_KEY);
+    let raw = window.localStorage.getItem(storageKey);
+    if (!raw && storageKey === STORAGE_KEY) {
+      for (const legacyKey of LEGACY_STORAGE_KEYS) {
+        const candidate = window.localStorage.getItem(legacyKey);
+        if (candidate) {
+          raw = candidate;
+          break;
+        }
+      }
+    }
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<PersistedDashboardState>;
+
+    const activeDatasetId =
+      typeof parsed.activeDatasetId === 'string' && parsed.activeDatasetId.trim()
+        ? parsed.activeDatasetId
+        : fallback.activeDatasetId;
 
     const datasetMode: DatasetMode =
       parsed.datasetMode && VALID_MODES.includes(parsed.datasetMode)
@@ -247,59 +470,43 @@ export function loadDashboardState(): PersistedDashboardState {
           : fallback.channelBudgets[ch.id];
     }
 
-    const experiments: Experiment[] =
-      Array.isArray(parsed.experiments) && parsed.experiments.length > 0
-        ? parsed.experiments.map((exp, idx) => {
-            const seed = fallback.experiments[idx];
-            return {
-              id: typeof exp?.id === 'string' ? exp.id : seed?.id ?? `EXP-0${idx + 1}`,
-              name: typeof exp?.name === 'string' ? exp.name : seed?.name ?? 'Experiment',
-              kpi: typeof exp?.kpi === 'string' ? exp.kpi : seed?.kpi ?? '',
-              scaleCriteria:
-                typeof exp?.scaleCriteria === 'string' ? exp.scaleCriteria : seed?.scaleCriteria ?? '',
-              stopCriteria:
-                typeof exp?.stopCriteria === 'string' ? exp.stopCriteria : seed?.stopCriteria ?? '',
-              status: VALID_EXP_STATUSES.includes(exp?.status as ExperimentStatus)
-                ? (exp.status as ExperimentStatus)
-                : seed?.status ?? 'Planned',
-              decisionNotes:
-                typeof exp?.decisionNotes === 'string'
-                  ? exp.decisionNotes
-                  : seed?.decisionNotes ?? '',
-              linkedChannels:
-                typeof exp?.linkedChannels === 'string'
-                  ? exp.linkedChannels
-                  : seed?.linkedChannels ?? 'All',
-            };
-          })
-        : fallback.experiments;
+    const experiments = mergeExperiments(
+      parsed.experiments,
+      fallback.experiments,
+      activeDatasetId
+    );
+    const tasks = mergeTasks(parsed.tasks, fallback.tasks);
+    const campaignRecords: CampaignRecordSnapshot[] = Array.isArray(parsed.campaignRecords)
+      ? parsed.campaignRecords
+      : [];
+    const simulatorChanges: SimulatorChangeRecord[] = Array.isArray(parsed.simulatorChanges)
+      ? parsed.simulatorChanges
+      : [];
 
-    const tasks: ExecutionTask[] = Array.isArray(parsed.tasks)
-      ? parsed.tasks
-          .filter((t) => t && typeof t.id === 'string' && typeof t.title === 'string')
-          .map((t) => ({
-            id: t.id,
-            title: t.title,
-            owner: typeof t.owner === 'string' ? t.owner : 'Unassigned',
-            dueDate: typeof t.dueDate === 'string' ? t.dueDate : '2026-02-28',
-            campaign: typeof t.campaign === 'string' ? t.campaign : 'Operations',
-            status: VALID_TASK_STATUSES.includes(t.status as TaskStatus)
-              ? (t.status as TaskStatus)
-              : 'To Do',
-            impactNotes: typeof t.impactNotes === 'string' ? t.impactNotes : '',
-          }))
-      : fallback.tasks;
+    const projectRecordsByDataset: Record<string, ProjectScopedRecords> = {
+      ...(parsed.projectRecordsByDataset ?? {}),
+      [activeDatasetId]: {
+        experiments,
+        tasks,
+        campaignRecords,
+        simulatorChanges,
+      },
+    };
 
     const capEnforcement =
       typeof parsed.capEnforcement === 'boolean' ? parsed.capEnforcement : true;
 
     return {
+      activeDatasetId,
       datasetMode,
       channelBudgets,
       budgetSettings,
       operationalAssumptions,
       experiments,
       tasks,
+      campaignRecords,
+      simulatorChanges,
+      projectRecordsByDataset,
       capEnforcement,
     };
   } catch {
@@ -307,20 +514,39 @@ export function loadDashboardState(): PersistedDashboardState {
   }
 }
 
-export function saveDashboardState(state: PersistedDashboardState): void {
+export function saveDashboardState(
+  state: PersistedDashboardState,
+  storageKey = STORAGE_KEY
+): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    const synced: PersistedDashboardState = {
+      ...state,
+      projectRecordsByDataset: {
+        ...(state.projectRecordsByDataset ?? {}),
+        [state.activeDatasetId]: {
+          experiments: state.experiments,
+          tasks: state.tasks,
+          campaignRecords: state.campaignRecords,
+          simulatorChanges: state.simulatorChanges,
+        },
+      },
+    };
+    window.localStorage.setItem(storageKey, JSON.stringify(synced));
   } catch {
     // Ignore storage quota errors in restricted environments
   }
 }
 
-export function clearDashboardState(): PersistedDashboardState {
+export function clearDashboardState(storageKey = STORAGE_KEY): PersistedDashboardState {
   if (typeof window !== 'undefined') {
     try {
-      window.localStorage.removeItem(STORAGE_KEY);
-      window.localStorage.removeItem(LEGACY_STORAGE_KEY);
+      window.localStorage.removeItem(storageKey);
+      if (storageKey === STORAGE_KEY) {
+        for (const legacyKey of LEGACY_STORAGE_KEYS) {
+          window.localStorage.removeItem(legacyKey);
+        }
+      }
     } catch {
       // Ignore storage errors
     }
