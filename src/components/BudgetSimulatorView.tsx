@@ -25,6 +25,7 @@ import {
   createDefaultElasticities,
 } from '../data/seedData';
 import type {
+  BenchmarkDataset,
   BudgetModelSettings,
   DatasetMode,
   OperationalAssumptions,
@@ -44,6 +45,7 @@ import { GrowthLeversPanel } from './GrowthLeversPanel';
 
 interface BudgetSimulatorViewProps {
   datasetMode: DatasetMode;
+  benchmarkDataset?: BenchmarkDataset;
   onSwitchToPlan: () => void;
   channelBudgets: Record<string, number>;
   budgetSettings: BudgetModelSettings;
@@ -63,6 +65,7 @@ interface BudgetSimulatorViewProps {
 
 export function BudgetSimulatorView({
   datasetMode,
+  benchmarkDataset = DEFAULT_BENCHMARK_DATASET,
   onSwitchToPlan,
   channelBudgets,
   budgetSettings,
@@ -108,7 +111,7 @@ export function BudgetSimulatorView({
   const targetResult = useMemo(() => {
     if (budgetSettings.mode !== 'target_led') return null;
     return solveTargetLedBudget({
-      dataset: DEFAULT_BENCHMARK_DATASET,
+      dataset: benchmarkDataset,
       targetAttendance: budgetSettings.targetAttendance,
       targetBasis: budgetSettings.targetBasis,
       reserve: budgetSettings.reserve,
@@ -118,7 +121,7 @@ export function BudgetSimulatorView({
       currentAllocations: channelBudgets,
       ops: operationalAssumptions,
     });
-  }, [budgetSettings, channelBudgets, operationalAssumptions]);
+  }, [benchmarkDataset, budgetSettings, channelBudgets, operationalAssumptions]);
 
   const handleTotalBudgetChange = (raw: number) => {
     const check = validateBudgetInputs(raw, budgetSettings.reserve);
@@ -173,7 +176,7 @@ export function BudgetSimulatorView({
 
   const handleChannelSpendChange = (channelId: string, rawValue: number) => {
     const res = redistributeManualAllocation({
-      dataset: DEFAULT_BENCHMARK_DATASET,
+      dataset: benchmarkDataset,
       currentBudgets: channelBudgets,
       channelId,
       requestedSpend: rawValue,
@@ -228,10 +231,11 @@ export function BudgetSimulatorView({
     [planChannels]
   );
 
-  const histRegisteredTotal = DEFAULT_BENCHMARK_DATASET.channels.reduce(
+  const histRegisteredTotal = benchmarkDataset.channels.reduce(
     (s, c) => s + c.histAttendees,
     0
   );
+  const histBaselineTotal = histRegisteredTotal + benchmarkDataset.histWalkIns;
 
   return (
     <div className="space-y-6">
@@ -1068,7 +1072,7 @@ export function BudgetSimulatorView({
             <div className="pb-2 border-b border-slate-100 flex items-center justify-between">
               <div>
                 <h3 className="font-display text-sm font-semibold text-slate-900">
-                  Sequential Forecast Bridge (2,050 → {formatNumber(planSummary.attendees, 1)})
+                  Sequential Forecast Bridge ({formatNumber(histBaselineTotal)} → {formatNumber(planSummary.attendees, 1)})
                 </h3>
                 <p className="text-[11px] text-slate-500 mt-0.5">
                   Reconciled sequential accounting (deltas sum exactly to final forecast)
@@ -1148,7 +1152,7 @@ export function BudgetSimulatorView({
                   onUpdateBudgetSettings(
                     {
                       ...budgetSettings,
-                      elasticities: createDefaultElasticities(DEFAULT_BENCHMARK_DATASET.channels),
+                      elasticities: createDefaultElasticities(benchmarkDataset.channels),
                     },
                     true
                   );
@@ -1163,7 +1167,7 @@ export function BudgetSimulatorView({
               </button>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
-              {DEFAULT_BENCHMARK_DATASET.channels.map((ch) => (
+              {benchmarkDataset.channels.map((ch) => (
                 <div key={ch.id} className="text-xs space-y-1">
                   <label
                     htmlFor={`elasticity-${ch.id}`}

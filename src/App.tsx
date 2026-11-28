@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { BudgetSimulatorView } from './components/BudgetSimulatorView';
+import { DataManagerModal } from './components/DataManagerModal';
 import { ExecutionTrackerView } from './components/ExecutionTrackerView';
 import { ExperimentsView } from './components/ExperimentsView';
 import { OverviewView } from './components/OverviewView';
@@ -7,6 +8,7 @@ import { ConfirmResetModal, Phase2Modal } from './components/Phase2Modal';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { DEFAULT_BENCHMARK_DATASET } from './data/seedData';
+import type { NormalizedWorkbookDataset } from './types/dataFoundation';
 import type {
   BudgetModelSettings,
   DatasetMode,
@@ -22,30 +24,112 @@ import {
   createSolvedInitialState,
   solveOptimalAllocation,
 } from './utils/calculations';
+import {
+  computeActiveCampaignSummary,
+  computeHistoricalSnapshot,
+  deriveBenchmarkDataset,
+} from './utils/dataAnalytics';
 import { resolveExperimentWithCampaignRecords } from './utils/experiments';
+import {
+  createBrowserDataFoundationBackend,
+  createInitialDataFoundationSnapshot,
+  loadDataFoundationSnapshot,
+  persistAndActivateImportedDataset,
+  type DataFoundationSnapshot,
+} from './utils/persistence';
 import {
   clearDashboardState,
   loadDashboardState,
   saveDashboardState,
+  switchDatasetWorkspace,
 } from './utils/storage';
 
 export default function App() {
+  const storageBackend = useMemo(() => createBrowserDataFoundationBackend(), []);
+  const [foundation, setFoundation] = useState<DataFoundationSnapshot>(() =>
+    createInitialDataFoundationSnapshot()
+  );
+  const [foundationHydrated, setFoundationHydrated] = useState(false);
+
   const [state, setState] = useState<PersistedDashboardState>(() => loadDashboardState());
   const [activeView, setActiveView] = useState<NavView>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [copilotModalOpen, setCopilotModalOpen] = useState(false);
+  const [dataManagerOpen, setDataManagerOpen] = useState(false);
   const [resetModalOpen, setResetModalOpen] = useState(false);
+
+  // Hydrate persisted IndexedDB / browser data foundation snapshot on mount
+  useEffect(() => {
+    let cancelled = false;
+    loadDataFoundationSnapshot(storageBackend).then((loaded) => {
+      if (cancelled) return;
+      setFoundation(loaded);
+      setFoundationHydrated(true);
+      if (loaded.activeDatasetId && loaded.datasetsById[loaded.activeDatasetId]) {
+        const ds = loaded.datasetsById[loaded.activeDatasetId];
+        const asOf = loaded.asOfDateByDatasetId[loaded.activeDatasetId];
+        const derived = deriveBenchmarkDataset(ds, asOf);
+        setState((prev) =>
+          prev.activeDatasetId === loaded.activeDatasetId
+            ? prev
+            : switchDatasetWorkspace(prev, derived)
+        );
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [storageBackend]);
 
   // Persist user edits automatically to localStorage
   useEffect(() => {
     saveDashboardState(state);
   }, [state]);
 
+  // Persist foundation changes (as-of date, active project, active campaign edits) after hydration
+  useEffect(() => {
+    if (!foundationHydrated) return;
+    storageBackend.write(foundation).catch(() => {
+      // Preserve in-memory state if background write fails
+    });
+  }, [foundation, foundationHydrated, storageBackend]);
+
+  const activeWorkbookDataset = useMemo(
+    () =>
+      foundation.datasetsById[state.activeDatasetId] ??
+      foundation.datasetsById[DEFAULT_BENCHMARK_DATASET.id] ??
+      Object.values(foundation.datasetsById)[0],
+    [foundation.datasetsById, state.activeDatasetId]
+  );
+
+  const activeAsOfDate =
+    foundation.asOfDateByDatasetId[activeWorkbookDataset.datasetId] ??
+    activeWorkbookDataset.event.history_end.slice(0, 10);
+
+  const historicalMetrics = useMemo(
+    () => computeHistoricalSnapshot(activeWorkbookDataset, activeAsOfDate),
+    [activeWorkbookDataset, activeAsOfDate]
+  );
+
+  const activeCampaignDataset =
+    foundation.activeCampaignsByDatasetId[activeWorkbookDataset.datasetId] ??
+    Object.values(foundation.activeCampaignsByDatasetId)[0];
+
+  const activeCampaignSummary = useMemo(
+    () => computeActiveCampaignSummary(activeCampaignDataset),
+    [activeCampaignDataset]
+  );
+
+  const activeBenchmarkDataset = useMemo(
+    () => deriveBenchmarkDataset(activeWorkbookDataset, activeAsOfDate),
+    [activeWorkbookDataset, activeAsOfDate]
+  );
+
   const activeComputed = useMemo(
     () =>
       computeScenarioDashboard({
         mode: state.datasetMode,
-        dataset: DEFAULT_BENCHMARK_DATASET,
+        dataset: activeBenchmarkDataset,
         channelBudgets: state.channelBudgets,
         budgetSettings: state.budgetSettings,
         operationalAssumptions: state.operationalAssumptions,
@@ -53,6 +137,7 @@ export default function App() {
       }),
     [
       state.datasetMode,
+      activeBenchmarkDataset,
       state.channelBudgets,
       state.budgetSettings,
       state.operationalAssumptions,
@@ -60,14 +145,14 @@ export default function App() {
     ]
   );
 
-  // Budget simulator always evaluates the live 2026 plan model
+  // Budget simulator always evaluates the live plan model for the active dataset
   const planComputed = useMemo(
     () =>
       state.datasetMode === 'plan_2026'
         ? activeComputed
         : computeScenarioDashboard({
             mode: 'plan_2026',
-            dataset: DEFAULT_BENCHMARK_DATASET,
+            dataset: activeBenchmarkDataset,
             channelBudgets: state.channelBudgets,
             budgetSettings: state.budgetSettings,
             operationalAssumptions: state.operationalAssumptions,
@@ -76,6 +161,7 @@ export default function App() {
     [
       state.datasetMode,
       activeComputed,
+      activeBenchmarkDataset,
       state.channelBudgets,
       state.budgetSettings,
       state.operationalAssumptions,
@@ -92,7 +178,7 @@ export default function App() {
   );
 
   const hasCustomEdits = useMemo(() => {
-    const initial = createSolvedInitialState(DEFAULT_BENCHMARK_DATASET);
+    const initial = createSolvedInitialState(activeBenchmarkDataset);
     return (
       JSON.stringify(state.channelBudgets) !== JSON.stringify(initial.channelBudgets) ||
       JSON.stringify(state.budgetSettings) !== JSON.stringify(initial.budgetSettings) ||
@@ -102,6 +188,7 @@ export default function App() {
       JSON.stringify(state.tasks) !== JSON.stringify(initial.tasks)
     );
   }, [
+    activeBenchmarkDataset,
     state.channelBudgets,
     state.budgetSettings,
     state.operationalAssumptions,
@@ -118,6 +205,47 @@ export default function App() {
     setState((prev) => ({ ...prev, datasetMode: mode }));
   };
 
+  const handleSelectProjectDataset = (datasetId: string) => {
+    const target = foundation.datasetsById[datasetId];
+    if (!target) return;
+    const asOf =
+      foundation.asOfDateByDatasetId[datasetId] ?? target.event.history_end.slice(0, 10);
+    const derived = deriveBenchmarkDataset(target, asOf);
+    setFoundation((prev) => ({
+      ...prev,
+      activeDatasetId: datasetId,
+    }));
+    setState((prev) => switchDatasetWorkspace(prev, derived));
+  };
+
+  const handleChangeAsOfDate = (asOfDate: string) => {
+    setFoundation((prev) => ({
+      ...prev,
+      asOfDateByDatasetId: {
+        ...prev.asOfDateByDatasetId,
+        [activeWorkbookDataset.datasetId]: asOfDate,
+      },
+    }));
+  };
+
+  const handleConfirmWorkbookImport = async (
+    imported: NormalizedWorkbookDataset
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const res = await persistAndActivateImportedDataset({
+      backend: storageBackend,
+      current: foundation,
+      imported,
+    });
+    if (!res.ok) {
+      return { ok: false, error: res.error };
+    }
+    const asOf = res.snapshot.asOfDateByDatasetId[imported.datasetId];
+    const derived = deriveBenchmarkDataset(imported, asOf);
+    setFoundation(res.snapshot);
+    setState((prev) => switchDatasetWorkspace(prev, derived));
+    return { ok: true };
+  };
+
   const handleUpdateBudgets = (channelBudgets: Record<string, number>) => {
     setState((prev) => ({ ...prev, channelBudgets }));
   };
@@ -131,7 +259,7 @@ export default function App() {
       if (reoptimise) {
         const marketingBudget = Math.max(0, nextSettings.totalBudget - nextSettings.reserve);
         const opt = solveOptimalAllocation({
-          dataset: DEFAULT_BENCHMARK_DATASET,
+          dataset: activeBenchmarkDataset,
           marketingBudget,
           haloPct: nextSettings.haloPct,
           elasticities: nextSettings.elasticities,
@@ -177,7 +305,7 @@ export default function App() {
       };
       const marketingBudget = Math.max(0, nextSettings.totalBudget - nextSettings.reserve);
       const opt = solveOptimalAllocation({
-        dataset: DEFAULT_BENCHMARK_DATASET,
+        dataset: activeBenchmarkDataset,
         marketingBudget,
         haloPct: nextSettings.haloPct,
         elasticities: nextSettings.elasticities,
@@ -202,7 +330,7 @@ export default function App() {
         prev.budgetSettings.totalBudget - prev.budgetSettings.reserve
       );
       const opt = solveOptimalAllocation({
-        dataset: DEFAULT_BENCHMARK_DATASET,
+        dataset: activeBenchmarkDataset,
         marketingBudget,
         haloPct: prev.budgetSettings.haloPct,
         elasticities: prev.budgetSettings.elasticities,
@@ -233,7 +361,7 @@ export default function App() {
           prev.budgetSettings.totalBudget - prev.budgetSettings.reserve
         );
         const opt = solveOptimalAllocation({
-          dataset: DEFAULT_BENCHMARK_DATASET,
+          dataset: activeBenchmarkDataset,
           marketingBudget,
           haloPct: prev.budgetSettings.haloPct,
           elasticities: prev.budgetSettings.elasticities,
@@ -379,6 +507,9 @@ export default function App() {
   };
 
   const handleConfirmReset = () => {
+    storageBackend.clear().catch(() => {});
+    const initialFoundation = createInitialDataFoundationSnapshot();
+    setFoundation(initialFoundation);
     const fresh = clearDashboardState();
     setState(fresh);
     setResetModalOpen(false);
@@ -401,7 +532,13 @@ export default function App() {
         <TopBar
           activeView={activeView}
           datasetMode={state.datasetMode}
+          datasetName={activeBenchmarkDataset.name}
+          baseTarget={activeBenchmarkDataset.baseTarget}
+          stretchTarget={activeBenchmarkDataset.stretchTarget}
+          histAttendees={historicalMetrics.totalUniqueExternalAttendees}
+          asOfDate={activeAsOfDate}
           onChangeDataset={handleChangeDataset}
+          onOpenDataManager={() => setDataManagerOpen(true)}
           onRequestReset={() => setResetModalOpen(true)}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           hasCustomEdits={hasCustomEdits}
@@ -411,6 +548,9 @@ export default function App() {
           {activeView === 'overview' && (
             <OverviewView
               datasetMode={state.datasetMode}
+              benchmarkDataset={activeBenchmarkDataset}
+              historicalMetrics={historicalMetrics}
+              activeCampaignSummary={activeCampaignSummary}
               summary={activeComputed.summary}
               channels={activeComputed.channels}
               funnel={activeComputed.funnel}
@@ -424,6 +564,7 @@ export default function App() {
           {activeView === 'simulator' && (
             <BudgetSimulatorView
               datasetMode={state.datasetMode}
+              benchmarkDataset={activeBenchmarkDataset}
               onSwitchToPlan={() => handleChangeDataset('plan_2026')}
               channelBudgets={state.channelBudgets}
               budgetSettings={state.budgetSettings}
@@ -466,6 +607,19 @@ export default function App() {
           )}
         </main>
       </div>
+
+      <DataManagerModal
+        open={dataManagerOpen}
+        onClose={() => setDataManagerOpen(false)}
+        datasets={Object.values(foundation.datasetsById)}
+        activeDatasetId={activeWorkbookDataset.datasetId}
+        asOfDate={activeAsOfDate}
+        historicalMetrics={historicalMetrics}
+        activeCampaignSummary={activeCampaignSummary}
+        onSelectDataset={handleSelectProjectDataset}
+        onChangeAsOfDate={handleChangeAsOfDate}
+        onConfirmImport={handleConfirmWorkbookImport}
+      />
 
       <Phase2Modal
         open={copilotModalOpen}

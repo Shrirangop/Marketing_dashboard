@@ -1,10 +1,16 @@
-import { Menu, RotateCcw } from 'lucide-react';
+import { Database, Menu, RotateCcw } from 'lucide-react';
 import type { DatasetMode, NavView } from '../types/growth';
 
 interface TopBarProps {
   activeView: NavView;
   datasetMode: DatasetMode;
+  datasetName: string;
+  baseTarget: number;
+  stretchTarget: number;
+  histAttendees: number;
+  asOfDate: string;
   onChangeDataset: (mode: DatasetMode) => void;
+  onOpenDataManager: () => void;
   onRequestReset: () => void;
   onOpenMobileMenu: () => void;
   hasCustomEdits: boolean;
@@ -20,7 +26,13 @@ const VIEW_LABELS: Record<NavView, string> = {
 export function TopBar({
   activeView,
   datasetMode,
+  datasetName,
+  baseTarget,
+  stretchTarget,
+  histAttendees,
+  asOfDate,
   onChangeDataset,
+  onOpenDataManager,
   onRequestReset,
   onOpenMobileMenu,
   hasCustomEdits,
@@ -39,8 +51,8 @@ export function TopBar({
             <Menu className="w-5 h-5" />
           </button>
           <div className="hidden sm:flex items-center gap-2 text-sm min-w-0">
-            <span className="text-slate-500 whitespace-nowrap">
-              CampusFest Mumbai
+            <span className="text-slate-500 whitespace-nowrap truncate max-w-[180px]">
+              {datasetName}
             </span>
             <span className="text-slate-300" aria-hidden="true">
               /
@@ -72,7 +84,7 @@ export function TopBar({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Mumbai 2026 Plan (Target: 2,700 / 3,000)
+              Active Plan (Target: {baseTarget.toLocaleString('en-US')} / {stretchTarget.toLocaleString('en-US')})
             </button>
             <button
               type="button"
@@ -84,7 +96,7 @@ export function TopBar({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              CampusFest 2025 Baseline (Actual: 2,050)
+              Historical ({asOfDate}: {histAttendees.toLocaleString('en-US')})
             </button>
           </div>
 
@@ -98,9 +110,18 @@ export function TopBar({
             onChange={(e) => onChangeDataset(e.target.value as DatasetMode)}
             className="md:hidden h-9 px-2 text-xs font-medium text-slate-800 bg-slate-100 border border-slate-200 rounded-md max-w-[168px] truncate focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1D4ED8]"
           >
-            <option value="plan_2026">2026 Plan (2,700)</option>
-            <option value="historical_2025">2025 Baseline (2,050)</option>
+            <option value="plan_2026">Active Plan ({baseTarget.toLocaleString('en-US')})</option>
+            <option value="historical_2025">Historical ({histAttendees.toLocaleString('en-US')})</option>
           </select>
+
+          <button
+            type="button"
+            onClick={onOpenDataManager}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 h-9 text-xs font-medium rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
+          >
+            <Database className="w-3.5 h-3.5 text-[#1D4ED8] shrink-0" />
+            <span>Data Manager</span>
+          </button>
 
           <button
             type="button"
