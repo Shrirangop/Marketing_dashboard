@@ -7,7 +7,10 @@ import {createCopilotConnectMiddleware} from './src/server/copilotMiddleware';
 
 export default defineConfig(() => {
   const copilotMiddleware = createCopilotConnectMiddleware();
+  const rawBase = process.env.VITE_BASE_PATH?.trim() || '/';
+  const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
   return {
+    base,
     plugins: [
       react(),
       tailwindcss(),
