@@ -18,6 +18,11 @@ import {
 } from 'recharts';
 import { DEFAULT_BENCHMARK_DATASET, HISTORICAL_AUDIT } from '../data/seedData';
 import type {
+  ActiveCampaignSummaryMetrics,
+  HistoricalSnapshotMetrics,
+} from '../types/dataFoundation';
+import type {
+  BenchmarkDataset,
   ChannelComputed,
   DashboardSummary,
   DatasetMode,
@@ -35,6 +40,9 @@ import {
 
 interface OverviewViewProps {
   datasetMode: DatasetMode;
+  benchmarkDataset?: BenchmarkDataset;
+  historicalMetrics?: HistoricalSnapshotMetrics;
+  activeCampaignSummary?: ActiveCampaignSummaryMetrics;
   summary: DashboardSummary;
   channels: ChannelComputed[];
   funnel: FunnelStage[];
@@ -50,6 +58,9 @@ const FUNNEL_BAR_COLORS = ['#94A3B8', '#64748B', '#3B82F6', '#1D4ED8'];
 
 export function OverviewView({
   datasetMode,
+  benchmarkDataset = DEFAULT_BENCHMARK_DATASET,
+  historicalMetrics,
+  activeCampaignSummary,
   summary,
   channels,
   funnel,
@@ -63,6 +74,7 @@ export function OverviewView({
   const [selectedStageIndex, setSelectedStageIndex] = useState<number>(3);
 
   const isPlan = datasetMode === 'plan_2026';
+  const isDefaultProject = benchmarkDataset.id === DEFAULT_BENCHMARK_DATASET.id;
 
   const handleSort = (key: SortKey) => {
     if (sortKey === key) {
@@ -91,10 +103,11 @@ export function OverviewView({
   const totalChannelSpend = channels.reduce((s, c) => s + c.currentSpend, 0);
   const totalChannelAtt = channels.reduce((s, c) => s + c.projectedAttendees, 0);
   const totalModelCredit = channels.reduce((s, c) => s + c.modelCredit, 0);
-  const histRegTotal = DEFAULT_BENCHMARK_DATASET.channels.reduce(
+  const histRegTotal = benchmarkDataset.channels.reduce(
     (s, c) => s + c.histAttendees,
     0
   );
+  const histTotalAttendees = histRegTotal + benchmarkDataset.histWalkIns;
 
   const renderSortIcon = (key: SortKey) => {
     if (sortKey !== key) {
@@ -114,8 +127,10 @@ export function OverviewView({
         <div>
           <h2 className="font-display text-xl font-bold tracking-tight text-slate-900">
             {isPlan
-              ? 'Mumbai 2026 Growth Plan'
-              : 'CampusFest 2025 Historical Baseline'}
+              ? isDefaultProject
+                ? 'Mumbai 2026 Growth Plan'
+                : `${benchmarkDataset.name} — Active Growth Plan`
+              : `${historicalMetrics?.eventName ?? benchmarkDataset.name} Historical Baseline`}
           </h2>
           <p className="mt-0.5 text-xs text-slate-500">
             {isPlan ? (
@@ -127,10 +142,26 @@ export function OverviewView({
                 {summary.venueCapacity !== null
                   ? `Venue cap ${formatNumber(summary.venueCapacity)}`
                   : 'Venue capacity not established'}
+                {activeCampaignSummary && (
+                  <>
+                    {' '}
+                    · Active records:{' '}
+                    <span className="font-medium text-[#B45309]">
+                      {activeCampaignSummary.isSimulated ? 'Simulated Active' : 'Observed'}
+                    </span>{' '}
+                    ({formatINR(activeCampaignSummary.netMarketingSpendInr)} spent,{' '}
+                    {formatNumber(activeCampaignSummary.campaignIdentifiedExternalPeople)} leads)
+                  </>
+                )}
               </>
             ) : (
               <>
-                Event Dates: {HISTORICAL_AUDIT.eventDates} · Sourced from Attendee Dataset.xlsx · 7 paid &amp; organic channels
+                Event Dates: {benchmarkDataset.eventDates} · As of{' '}
+                {historicalMetrics?.asOfDate ?? 'End of History'} ·{' '}
+                {historicalMetrics?.provenance === 'supplied_historical_synthetic'
+                  ? 'Supplied Historical Reference'
+                  : 'Imported Workbook'}{' '}
+                · {benchmarkDataset.channels.length} channels
               </>
             )}
           </p>
@@ -138,9 +169,15 @@ export function OverviewView({
         <div className="flex items-center gap-4 text-xs text-slate-500 shrink-0">
           <span>
             Provenance:{' '}
-            <span className="font-medium text-[#15803D]">Sourced</span>
+            <span className="font-medium text-[#15803D]">
+              {historicalMetrics?.provenance === 'supplied_historical_synthetic'
+                ? 'Sourced (Historical Reference)'
+                : 'Sourced'}
+            </span>
             {' / '}
-            <span className="font-medium text-[#B45309]">Model/Assumed</span>
+            <span className="font-medium text-[#B45309]">
+              {activeCampaignSummary?.isSimulated ? 'Simulated & Model/Assumed' : 'Model/Assumed'}
+            </span>
           </span>
         </div>
       </div>
@@ -194,15 +231,25 @@ export function OverviewView({
             ) : (
               <>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="truncate">vs Mar 15 (2,200)</span>
+                  <span className="truncate">
+                    {historicalMetrics?.activeTarget
+                      ? `vs Target (${formatNumber(historicalMetrics.activeTarget.unique_external_visitors_goal)})`
+                      : 'Target'}
+                  </span>
                   <span className="font-mono-num font-medium text-[#B45309] whitespace-nowrap shrink-0">
-                    -150
+                    {historicalMetrics?.activeTarget
+                      ? formatSignedNumber(
+                          summary.attendees -
+                            historicalMetrics.activeTarget.unique_external_visitors_goal
+                        )
+                      : 'Unavailable'}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="truncate">Reg / Walk-in</span>
                   <span className="font-mono-num text-slate-700 whitespace-nowrap shrink-0">
-                    1,925 / 125
+                    {formatNumber(summary.registeredAttendees)} /{' '}
+                    {formatNumber(summary.walkInAttendees)}
                   </span>
                 </div>
               </>
@@ -214,10 +261,14 @@ export function OverviewView({
         <div className="bg-white border border-slate-200 rounded-md p-4 flex flex-col justify-between">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-slate-500 truncate">
-              {isPlan ? 'Planning Budget' : 'Net Spend (2025)'}
+              {isPlan ? 'Planning Budget' : `Net Spend (${historicalMetrics?.asOfDate ?? 'Hist'})`}
             </span>
             <span className="font-mono-num text-[11px] text-slate-500 whitespace-nowrap shrink-0">
-              {isPlan ? `Plan ${formatINR(summary.totalBudgetCap)}` : 'Cap ₹300k'}
+              {isPlan
+                ? `Plan ${formatINR(summary.totalBudgetCap)}`
+                : historicalMetrics?.activeTarget
+                ? `Cap ${formatINR(historicalMetrics.activeTarget.marketing_budget_inr)}`
+                : 'Cap Unavailable'}
             </span>
           </div>
           <div className="mt-2 font-mono-num text-2xl font-semibold text-slate-900 whitespace-nowrap">
@@ -246,15 +297,22 @@ export function OverviewView({
             ) : (
               <>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="truncate">vs Mar 15 Cap</span>
+                  <span className="truncate">vs Active Target Cap</span>
                   <span className="font-mono-num font-medium text-[#15803D] whitespace-nowrap shrink-0">
-                    -₹26,000
+                    {historicalMetrics?.activeTarget
+                      ? `${formatSignedNumber(
+                          summary.totalBudgetUsed -
+                            historicalMetrics.activeTarget.marketing_budget_inr
+                        )} INR`
+                      : 'Unavailable'}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="truncate">vs Jan 15 Plan</span>
+                  <span className="truncate">Reported Reach (Sum)</span>
                   <span className="font-mono-num text-slate-700 whitespace-nowrap shrink-0">
-                    +₹34,000
+                    {historicalMetrics
+                      ? formatNumber(historicalMetrics.reportedReachSum)
+                      : 'N/A'}
                   </span>
                 </div>
               </>
@@ -539,10 +597,10 @@ export function OverviewView({
                 <div className="flex items-start justify-between gap-2 pb-4 border-b border-slate-100">
                   <div>
                     <h3 className="font-display text-sm font-semibold text-slate-900">
-                      Sequential Lift Bridge (2,050 → {formatNumber(summary.attendees, 1)})
+                      Sequential Lift Bridge ({formatNumber(histTotalAttendees)} → {formatNumber(summary.attendees, 1)})
                     </h3>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      {formatSignedNumber(summary.deltaVsHistorical, 1)} net attendees vs CampusFest 2025
+                      {formatSignedNumber(summary.deltaVsHistorical, 1)} net attendees vs historical baseline
                     </p>
                   </div>
                   <button
@@ -611,7 +669,7 @@ export function OverviewView({
 
               <div className="mt-4 pt-3 border-t border-slate-200 flex items-center justify-between text-xs">
                 <span className="font-medium text-slate-700">
-                  Total Net Lift vs 2025 (2,050)
+                  Total Net Lift vs Baseline ({formatNumber(histTotalAttendees)})
                 </span>
                 <span className="font-mono-num text-sm font-semibold text-slate-900">
                   {formatSignedNumber(summary.deltaVsHistorical, 1)} → {formatNumber(summary.attendees, 1)}
@@ -912,7 +970,7 @@ export function OverviewView({
                 <td className="py-3 px-3 text-slate-500 font-normal whitespace-nowrap">
                   {isPlan
                     ? `+${formatNumber(summary.walkInAttendees)} walk-ins`
-                    : `+${DEFAULT_BENCHMARK_DATASET.histWalkIns} walk-ins`}
+                    : `+${benchmarkDataset.histWalkIns} walk-ins`}
                 </td>
                 <td className="py-3 pl-3 pr-5 text-right font-mono-num whitespace-nowrap">
                   <span className={isPlan ? 'text-[#B45309]' : 'text-[#15803D]'}>

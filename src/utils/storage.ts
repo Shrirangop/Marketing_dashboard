@@ -1,4 +1,5 @@
 import {
+  CHANNEL_BENCHMARKS,
   DEFAULT_BENCHMARK_DATASET,
   createDefaultBudgetSettings,
   createEmptyMeasurement,
@@ -227,15 +228,22 @@ function sanitizeBudgetSettings(
       ? raw.targetAttendance
       : fallback.targetAttendance;
 
-  const lockedChannels: Record<string, boolean> = {};
-  const elasticities: Record<string, number> = {};
-  for (const ch of DEFAULT_BENCHMARK_DATASET.channels) {
-    lockedChannels[ch.id] = Boolean(raw.lockedChannels?.[ch.id]);
-    const savedBeta = raw.elasticities?.[ch.id];
-    elasticities[ch.id] =
-      typeof savedBeta === 'number' && Number.isFinite(savedBeta) && savedBeta > 0 && savedBeta <= 1
-        ? savedBeta
-        : ch.defaultElasticity;
+  const lockedChannels: Record<string, boolean> = { ...fallback.lockedChannels };
+  if (raw.lockedChannels && typeof raw.lockedChannels === 'object') {
+    for (const [key, val] of Object.entries(raw.lockedChannels)) {
+      if (typeof val === 'boolean') {
+        lockedChannels[key] = val;
+      }
+    }
+  }
+
+  const elasticities: Record<string, number> = { ...fallback.elasticities };
+  if (raw.elasticities && typeof raw.elasticities === 'object') {
+    for (const [key, val] of Object.entries(raw.elasticities)) {
+      if (typeof val === 'number' && Number.isFinite(val) && val > 0 && val <= 1) {
+        elasticities[key] = val;
+      }
+    }
   }
 
   return {
@@ -259,15 +267,14 @@ function sanitizeOperationalAssumptions(
   const preset: OperationalPreset =
     raw.preset && VALID_PRESETS.includes(raw.preset) ? raw.preset : fallback.preset;
 
-  const channelLeadCaps: Record<string, number | null> = {};
-  for (const ch of DEFAULT_BENCHMARK_DATASET.channels) {
-    const savedCap = raw.channelLeadCaps?.[ch.id];
-    if (savedCap === null) {
-      channelLeadCaps[ch.id] = null;
-    } else if (typeof savedCap === 'number' && Number.isFinite(savedCap) && savedCap >= 0) {
-      channelLeadCaps[ch.id] = Math.round(savedCap);
-    } else {
-      channelLeadCaps[ch.id] = ch.defaultLeadCap;
+  const channelLeadCaps: Record<string, number | null> = { ...fallback.channelLeadCaps };
+  if (raw.channelLeadCaps && typeof raw.channelLeadCaps === 'object') {
+    for (const [key, val] of Object.entries(raw.channelLeadCaps)) {
+      if (val === null) {
+        channelLeadCaps[key] = null;
+      } else if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
+        channelLeadCaps[key] = Math.round(val);
+      }
     }
   }
 
@@ -370,21 +377,27 @@ function sanitizeOperationalAssumptions(
 
 /**
  * Switches active project/dataset without leaking experiments, tasks,
- * campaign records, or simulator change logs across datasets (§6, E16).
+ * campaign records, simulator change logs, budgets, or assumptions across datasets (§6, E16, D15).
  */
 export function switchDatasetWorkspace(
   state: PersistedDashboardState,
   targetDataset: BenchmarkDataset
 ): PersistedDashboardState {
   const currentId = state.activeDatasetId;
+  const currentRecord: ProjectScopedRecords = {
+    experiments: state.experiments,
+    tasks: state.tasks,
+    campaignRecords: state.campaignRecords,
+    simulatorChanges: state.simulatorChanges,
+    datasetMode: state.datasetMode,
+    channelBudgets: state.channelBudgets,
+    budgetSettings: state.budgetSettings,
+    operationalAssumptions: state.operationalAssumptions,
+    capEnforcement: state.capEnforcement,
+  };
   const savedProjects: Record<string, ProjectScopedRecords> = {
     ...(state.projectRecordsByDataset ?? {}),
-    [currentId]: {
-      experiments: state.experiments,
-      tasks: state.tasks,
-      campaignRecords: state.campaignRecords,
-      simulatorChanges: state.simulatorChanges,
-    },
+    [currentId]: currentRecord,
   };
 
   if (targetDataset.id === currentId) {
@@ -395,23 +408,41 @@ export function switchDatasetWorkspace(
   }
 
   const existingTarget = savedProjects[targetDataset.id];
+  const freshTarget = createSolvedInitialState(targetDataset);
   const nextRecords: ProjectScopedRecords = existingTarget
     ? {
         experiments: existingTarget.experiments,
         tasks: existingTarget.tasks,
         campaignRecords: existingTarget.campaignRecords,
         simulatorChanges: existingTarget.simulatorChanges,
+        datasetMode: existingTarget.datasetMode ?? 'plan_2026',
+        channelBudgets: existingTarget.channelBudgets ?? freshTarget.channelBudgets,
+        budgetSettings: existingTarget.budgetSettings ?? freshTarget.budgetSettings,
+        operationalAssumptions:
+          existingTarget.operationalAssumptions ?? freshTarget.operationalAssumptions,
+        capEnforcement: existingTarget.capEnforcement ?? true,
       }
     : {
-        experiments: createExperimentsForDataset(targetDataset),
-        tasks: [],
+        experiments: freshTarget.experiments,
+        tasks: freshTarget.tasks,
         campaignRecords: [],
         simulatorChanges: [],
+        datasetMode: freshTarget.datasetMode,
+        channelBudgets: freshTarget.channelBudgets,
+        budgetSettings: freshTarget.budgetSettings,
+        operationalAssumptions: freshTarget.operationalAssumptions,
+        capEnforcement: freshTarget.capEnforcement,
       };
 
   return {
     ...state,
     activeDatasetId: targetDataset.id,
+    datasetMode: nextRecords.datasetMode ?? 'plan_2026',
+    channelBudgets: nextRecords.channelBudgets ?? freshTarget.channelBudgets,
+    budgetSettings: nextRecords.budgetSettings ?? freshTarget.budgetSettings,
+    operationalAssumptions:
+      nextRecords.operationalAssumptions ?? freshTarget.operationalAssumptions,
+    capEnforcement: nextRecords.capEnforcement ?? true,
     experiments: nextRecords.experiments,
     tasks: nextRecords.tasks,
     campaignRecords: nextRecords.campaignRecords,
@@ -461,13 +492,21 @@ export function loadDashboardState(storageKey = STORAGE_KEY): PersistedDashboard
     );
 
     const channelBudgets: Record<string, number> = {};
-    for (const ch of DEFAULT_BENCHMARK_DATASET.channels) {
-      const { minSpend, maxSpend } = getChannelBounds(ch);
-      const savedVal = parsed.channelBudgets?.[ch.id];
-      channelBudgets[ch.id] =
-        typeof savedVal === 'number' && Number.isFinite(savedVal)
-          ? Math.min(maxSpend, Math.max(minSpend, Math.round(savedVal)))
-          : fallback.channelBudgets[ch.id];
+    if (activeDatasetId === DEFAULT_BENCHMARK_DATASET.id) {
+      for (const ch of CHANNEL_BENCHMARKS) {
+        const { minSpend, maxSpend } = getChannelBounds(ch);
+        const savedVal = parsed.channelBudgets?.[ch.id];
+        channelBudgets[ch.id] =
+          typeof savedVal === 'number' && Number.isFinite(savedVal)
+            ? Math.min(maxSpend, Math.max(minSpend, Math.round(savedVal)))
+            : fallback.channelBudgets[ch.id] ?? ch.histSpend;
+      }
+    } else if (parsed.channelBudgets && typeof parsed.channelBudgets === 'object') {
+      for (const [k, val] of Object.entries(parsed.channelBudgets)) {
+        if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
+          channelBudgets[k] = Math.round(val);
+        }
+      }
     }
 
     const experiments = mergeExperiments(
@@ -482,6 +521,8 @@ export function loadDashboardState(storageKey = STORAGE_KEY): PersistedDashboard
     const simulatorChanges: SimulatorChangeRecord[] = Array.isArray(parsed.simulatorChanges)
       ? parsed.simulatorChanges
       : [];
+    const capEnforcement =
+      typeof parsed.capEnforcement === 'boolean' ? parsed.capEnforcement : true;
 
     const projectRecordsByDataset: Record<string, ProjectScopedRecords> = {
       ...(parsed.projectRecordsByDataset ?? {}),
@@ -490,11 +531,13 @@ export function loadDashboardState(storageKey = STORAGE_KEY): PersistedDashboard
         tasks,
         campaignRecords,
         simulatorChanges,
+        datasetMode,
+        channelBudgets,
+        budgetSettings,
+        operationalAssumptions,
+        capEnforcement,
       },
     };
-
-    const capEnforcement =
-      typeof parsed.capEnforcement === 'boolean' ? parsed.capEnforcement : true;
 
     return {
       activeDatasetId,
@@ -529,6 +572,11 @@ export function saveDashboardState(
           tasks: state.tasks,
           campaignRecords: state.campaignRecords,
           simulatorChanges: state.simulatorChanges,
+          datasetMode: state.datasetMode,
+          channelBudgets: state.channelBudgets,
+          budgetSettings: state.budgetSettings,
+          operationalAssumptions: state.operationalAssumptions,
+          capEnforcement: state.capEnforcement,
         },
       },
     };

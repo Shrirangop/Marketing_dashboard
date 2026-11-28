@@ -28,6 +28,19 @@ Growth planning, constrained marketing budget optimisation, operational funnel m
   - Separate Walk-ins (`125` / `175`, warning outside `75–175`) and optional Venue Capacity $K$ (`Unspecified` by default).
 - **Sequential Contribution Accounting**: Reconciles step-by-step from `2,050` historical verified attendees to final deliverable attendance without double counting.
 
+### Update 04: Data Foundation & Workbook Import
+- **Canonical 4-layer data model (`src/types/dataFoundation.ts`)**:
+  - **Historical Reference** (`NormalizedWorkbookDataset`): Read-only protected original (`CampusFest 2025`, 9 operational sheets) plus any imported `.xlsx` workbooks.
+  - **Active Campaign** (`ActiveCampaignDataset`): Separate editable working store (preloaded with a clearly labelled `simulated_active` Mumbai 2026 fixture referencing the ₹300,000 envelope and 2,700 Base / 3,000 Stretch targets without presenting simulated rows as observed results).
+  - **Application State** (`ProjectScopedRecords` in `src/utils/storage.ts`): Dataset-scoped plans, budgets, operational assumptions, experiments, tasks, and simulator change logs restored cleanly on project switch.
+  - **Derived Outputs** (`src/utils/dataAnalytics.ts`): Cached historical snapshots, active campaign summaries, granular query aggregates, and dynamic `BenchmarkDataset` derivation with automatic cache invalidation on mutation/import.
+- **Same-Schema Workbook Import (`src/utils/workbookParser.ts` + `src/components/DataManagerModal.tsx`)**:
+  - Stages `.xlsx` uploads without mutating active data; validates all 9 required sheets (`Event`, `Targets`, `Campaigns`, `Daily Marketing`, `People`, `Interest and Engagement`, `Registrations`, `Registration History`, `Check-ins`), required columns, event timezone timestamps, INR currency, stable-ID deduplication vs conflicts, conditional walk-in nullability, and negative spend credits.
+  - Only allows activation when zero critical errors remain; preserves prior valid state on cancellation or persistence failure.
+- **Persistence & Limitations (`src/utils/persistence.ts`)**:
+  - Browser storage uses IndexedDB (`risa_growth_data_foundation_v1`) for imported workbooks and active campaign records, with `localStorage` fallback for settings and restricted environments. Clearing browser site data removes imported workbooks; the protected original historical dataset is always retained.
+  - Import scope is limited to `.xlsx` workbooks matching the 9-sheet attendee schema in `INR`.
+
 ## Reconciliation Against Original Reference (Update 02 §8.2)
 
 Evaluated with `src/utils/calculations.ts` using default `₹300,000` total budget (`₹5,000` reserve, `₹295,000` marketing), `10%` universal halo, and active channel lead caps:

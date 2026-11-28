@@ -421,6 +421,12 @@ export interface ProjectScopedRecords {
   tasks: ExecutionTask[];
   campaignRecords: CampaignRecordSnapshot[];
   simulatorChanges: SimulatorChangeRecord[];
+  datasetMode?: DatasetMode;
+  channelBudgets?: Record<string, number>;
+  budgetSettings?: BudgetModelSettings;
+  operationalAssumptions?: OperationalAssumptions;
+  capEnforcement?: boolean;
+  asOfDate?: string;
 }
 
 export interface PersistedDashboardState {

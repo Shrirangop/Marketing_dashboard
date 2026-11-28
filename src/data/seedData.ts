@@ -615,6 +615,7 @@ export const INITIAL_TASKS: ExecutionTask[] = [
   },
 ];
 
+// Reference unconstrained optimum for ₹295k marketing, 10% halo (Update 01 §6.1)
 export const REFERENCE_OPTIMAL_BUDGETS: Record<string, number> = {
   C01: 51_113,
   C02: 69_750,
