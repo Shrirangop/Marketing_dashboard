@@ -121,8 +121,8 @@ export default function App() {
   );
 
   const activeBenchmarkDataset = useMemo(
-    () => deriveBenchmarkDataset(activeWorkbookDataset, activeAsOfDate),
-    [activeWorkbookDataset, activeAsOfDate]
+    () => deriveBenchmarkDataset(activeWorkbookDataset),
+    [activeWorkbookDataset]
   );
 
   const activeComputed = useMemo(
