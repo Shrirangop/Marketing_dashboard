@@ -348,3 +348,214 @@ export interface GranularQueryResult {
     leadToEngagementRatePct: MetricAvailability<number>;
   };
 }
+
+export type EventStage = 'pre_event' | 'during_event' | 'post_event';
+
+export interface RateMetric {
+  numerator: number;
+  denominator: number;
+  value: number | null;
+  status: 'ok' | 'unavailable';
+  reason: string | null;
+}
+
+export interface TargetComparisonRow {
+  key: 'identified_people' | 'registrations' | 'attendance' | 'budget';
+  label: string;
+  target: number;
+  actual: number;
+  gap: number;
+  remaining: number | null;
+  attainmentPct: MetricAvailability<number>;
+  measurable: boolean;
+  note: string | null;
+}
+
+export interface HistoricalFunnelStage {
+  id: 'leads' | 'registered' | 'confirmed' | 'attended';
+  label: string;
+  shortLabel: string;
+  count: number;
+  conversionFromLeadsPct: RateMetric;
+  stepConversionPct: RateMetric;
+  dropOffFromPrevious: number | null;
+  note: string | null;
+}
+
+export interface HistoricalLeakageBreakdown {
+  totalRegisteredInScope: number;
+  campaignAttributedRegistered: number;
+  nonCampaignRegistered: number;
+  notConfirmedTotal: number;
+  cancelled: number;
+  waitlisted: number;
+  waitlistedOlderThan7Days: number;
+  interested: number;
+  otherStatus: number;
+  otherStatusLabels: Record<string, number>;
+  currentlyConfirmed: number;
+  confirmedAndVerified: number;
+  nonConfirmedVerifiedAttendees: number;
+  confirmedWithoutAttendance: number;
+  noRecordedAttempt: number;
+  unresolvedAttempts: number;
+  unresolvedDeniedAttempts: number;
+  unresolvedPendingOrOtherAttempts: number;
+  resolvedDeniedThenAdmitted: number;
+  attendanceOutcomeMeasurable: boolean;
+  attendanceOutcomeLabel: string;
+}
+
+export interface HistoricalChannelRow {
+  channelId: string;
+  channelName: string;
+  campaignCount: number;
+  campaignNames: string[];
+  spendInr: number;
+  spendSharePct: MetricAvailability<number>;
+  impressions: number;
+  clicks: number;
+  ctrPct: RateMetric;
+  identifiedLeads: number;
+  registeredPeople: number;
+  confirmedPeople: number;
+  cancelledPeople: number;
+  waitlistedPeople: number;
+  waitlistedOlderThan7Days: number;
+  interestedPeople: number;
+  otherStatusPeople: number;
+  verifiedAttendees: number;
+  confirmedAndVerifiedAttendees: number;
+  nonConfirmedVerifiedAttendees: number;
+  attendanceShareOfTotalPct: RateMetric;
+  attendanceShareOfCampaignPct: RateMetric;
+  cpaInr: RateMetric;
+  cplInr: RateMetric;
+  cprInr: RateMetric;
+  leadToRegPct: RateMetric;
+  regToConfirmPct: RateMetric;
+  confirmToAttendPct: RateMetric;
+  leadToAttendPct: RateMetric;
+  noRecordedAttempt: number;
+  unresolvedAttempts: number;
+}
+
+export interface HistoricalOverviewAnalysis {
+  datasetId: string;
+  eventName: string;
+  provenance: DataProvenance;
+  timezone: string;
+  currency: string;
+  historyStart: string;
+  historyEnd: string;
+  eventStartDate: string;
+  eventEndDate: string;
+  asOfDate: string;
+  eventStage: EventStage;
+  selectedChannel: string | null;
+  availableChannels: string[];
+  headline: {
+    verifiedExternalAttendance: number;
+    netMarketingSpendInr: number;
+    uniqueRegistrations: number;
+    cpaInr: RateMetric;
+  };
+  supporting: {
+    identifiedExternalPeople: number;
+    identifiedCampaignLeads: number;
+    unlinkedIdentifiedPeople: number;
+    currentlyConfirmed: number;
+    everConfirmed: number;
+    registeredVerifiedAttendees: number;
+    walkInVerifiedAttendees: number;
+    totalEventVerifiedAttendance: number;
+    campaignAttributedVerifiedAttendance: number;
+    eventNetSpendInr: number;
+    spendSharePct: RateMetric;
+    attendanceShareOfTotalPct: RateMetric;
+    attendanceShareOfCampaignPct: RateMetric;
+    cplInr: RateMetric;
+    cprInr: RateMetric;
+    impressions: number;
+    clicks: number;
+    ctrPct: RateMetric;
+    leadToRegPct: RateMetric;
+    regToConfirmPct: RateMetric;
+    confirmToAttendPct: RateMetric;
+    leadToAttendPct: RateMetric;
+    internalOrStaffExcluded: number;
+  };
+  targets: {
+    activeTarget: TargetRecord | null;
+    targetAvailabilityReason: string | null;
+    budgetUtilisationPct: RateMetric;
+    budgetRemainingInr: number | null;
+    comparisons: TargetComparisonRow[];
+  };
+  funnelStages: HistoricalFunnelStage[];
+  leakage: HistoricalLeakageBreakdown;
+  channels: HistoricalChannelRow[];
+  reconciliationNotes: string[];
+}
+
+export type TrendMetricKey =
+  | 'spend'
+  | 'leads'
+  | 'registrations'
+  | 'confirmations'
+  | 'attendance'
+  | 'ctr'
+  | 'cpr';
+
+export type TrendGranularity = 'daily' | 'weekly';
+export type TrendSeriesMode = 'period' | 'cumulative';
+
+export interface HistoricalTrendPoint {
+  key: string;
+  label: string;
+  startDate: string;
+  endDate: string;
+  isPartial: boolean;
+  value: number | null;
+  numerator: number;
+  denominator: number;
+  status: 'ok' | 'unavailable';
+  reason: string | null;
+}
+
+export interface HistoricalTrendSeries {
+  metric: TrendMetricKey;
+  granularity: TrendGranularity;
+  mode: TrendSeriesMode;
+  channel: string | null;
+  startDate: string;
+  endDate: string;
+  points: HistoricalTrendPoint[];
+  finalTargetGoal: {
+    value: number;
+    label: string;
+    targetVersion: string;
+  } | null;
+  unit: 'INR' | 'people' | 'pct';
+  note: string;
+}
+
+export type HistoricalInsightCategory =
+  | 'acquisition_cost'
+  | 'spend_imbalance'
+  | 'funnel_bottleneck'
+  | 'efficiency_trend'
+  | 'waitlist_backlog'
+  | 'admission_issue'
+  | 'target_gap';
+
+export interface HistoricalInsight {
+  id: string;
+  category: HistoricalInsightCategory;
+  severity: 'warning' | 'info' | 'positive';
+  title: string;
+  scopeLabel: string;
+  observation: string;
+  evidence: string;
+  investigationSuggestion: string;
+}
