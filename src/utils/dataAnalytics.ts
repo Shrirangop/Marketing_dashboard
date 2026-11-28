@@ -586,11 +586,11 @@ export function computeActiveCampaignSummary(
   asOfDate?: string
 ): ActiveCampaignSummaryMetrics {
   const tz = active.timezone || 'Asia/Kolkata';
+  const aggDates = (active.aggregateRecords ?? []).map((r) => r.reporting_date);
+  const dailyDates = active.dailyMarketing.map((r) => r.activity_date);
+  const allDates = [...aggDates, ...dailyDates];
   const latestActivityDate =
-    active.dailyMarketing.reduce(
-      (max, row) => (row.activity_date > max ? row.activity_date : max),
-      '2026-03-31'
-    ) || '2026-03-31';
+    allDates.reduce((max, d) => (d > max ? d : max), '') || '2026-03-31';
   const resolvedDate = asOfDate
     ? extractLocalDateInTimeZone(asOfDate, tz)
     : latestActivityDate;
@@ -598,12 +598,22 @@ export function computeActiveCampaignSummary(
   const cached = activeCache.get(cacheKey);
   if (cached) return cached;
 
+  // Authoritative reconciliation: aggregateRecords take precedence for matching (campaign_id, date)
+  const aggList = (active.aggregateRecords ?? []).filter(
+    (r) => r.reporting_date <= resolvedDate
+  );
+  const aggKeySet = new Set(aggList.map((r) => `${r.campaign_id}::${r.reporting_date}`));
+
+  const nonOverlappingDaily = active.dailyMarketing.filter(
+    (d) => d.activity_date <= resolvedDate && !aggKeySet.has(`${d.campaign_id}::${d.activity_date}`)
+  );
+
   const core = computeCoreMetrics({
     eventName: active.eventName,
     timezone: tz,
     currency: active.currency,
     campaigns: active.campaigns,
-    dailyMarketing: active.dailyMarketing,
+    dailyMarketing: nonOverlappingDaily,
     people: active.people,
     engagement: active.engagement,
     registrations: active.registrations,
@@ -613,6 +623,102 @@ export function computeActiveCampaignSummary(
     asOfDate: resolvedDate,
   });
 
+  // Add aggregateRecords flows & latest snapshots per campaign
+  const campaignById = new Map(active.campaigns.map((c) => [c.campaign_id, c]));
+  let aggSpend = 0;
+  let aggLeads = 0;
+  let aggRegs = 0;
+  let aggAtt = 0;
+  let aggReach = 0;
+  const latestConfByCamp = new Map<string, { date: string; count: number }>();
+
+  const channelAggAdd = new Map<
+    string,
+    { spend: number; imp: number; clicks: number; reach: number; leads: number; regs: number; conf: number; att: number }
+  >();
+
+  for (const r of aggList) {
+    const ch = campaignById.get(r.campaign_id)?.channel;
+    const spend = r.net_spend_inr ?? 0;
+    const imp = r.impressions ?? 0;
+    const clicks = r.clicks ?? 0;
+    const reach = r.reported_reach ?? 0;
+    const leads = r.new_leads ?? 0;
+    const regs = r.new_registrations ?? 0;
+    const att = r.new_verified_attendees ?? 0;
+
+    aggSpend += spend;
+    aggLeads += leads;
+    aggRegs += regs;
+    aggAtt += att;
+    aggReach += reach;
+
+    if (r.confirmed_count_eod !== null) {
+      const prev = latestConfByCamp.get(r.campaign_id);
+      if (!prev || r.reporting_date >= prev.date) {
+        latestConfByCamp.set(r.campaign_id, {
+          date: r.reporting_date,
+          count: r.confirmed_count_eod,
+        });
+      }
+    }
+
+    if (ch) {
+      const cur = channelAggAdd.get(ch) ?? {
+        spend: 0,
+        imp: 0,
+        clicks: 0,
+        reach: 0,
+        leads: 0,
+        regs: 0,
+        conf: 0,
+        att: 0,
+      };
+      cur.spend += spend;
+      cur.imp += imp;
+      cur.clicks += clicks;
+      cur.reach += reach;
+      cur.leads += leads;
+      cur.regs += regs;
+      cur.att += att;
+      channelAggAdd.set(ch, cur);
+    }
+  }
+
+  let aggConfTotal = 0;
+  for (const [cid, snap] of latestConfByCamp.entries()) {
+    aggConfTotal += snap.count;
+    const ch = campaignById.get(cid)?.channel;
+    if (ch && channelAggAdd.has(ch)) {
+      channelAggAdd.get(ch)!.conf += snap.count;
+    }
+  }
+
+  const mergedChannels = core.channels.map((c) => {
+    const add = channelAggAdd.get(c.channelName);
+    if (!add) return c;
+    const spendInr = c.spendInr + add.spend;
+    const leads = c.identifiedExternalPeople + add.leads;
+    const regs = c.uniqueRegisteredExternalPeople + add.regs;
+    const conf = c.confirmedExternalPeople + add.conf;
+    const att = c.verifiedRegisteredAttendees + add.att;
+    return {
+      ...c,
+      spendInr,
+      impressions: c.impressions + add.imp,
+      clicks: c.clicks + add.clicks,
+      reportedReach: c.reportedReach + add.reach,
+      identifiedExternalPeople: leads,
+      uniqueRegisteredExternalPeople: regs,
+      confirmedExternalPeople: conf,
+      verifiedRegisteredAttendees: att,
+      cpaInr: makeAvailability(spendInr, att, 1, 'No verified registered attendees in channel to compute CPA.'),
+      leadToRegPct: makeAvailability(regs, leads, 100, 'No campaign-attributed external leads to compute lead-to-registration rate.'),
+      regToConfirmPct: makeAvailability(conf, regs, 100, 'No registered external people to compute confirmation rate.'),
+      confirmToAttendPct: makeAvailability(att, conf, 100, 'No confirmed external people to compute attendance rate.'),
+    };
+  });
+
   const result: ActiveCampaignSummaryMetrics = {
     projectId: active.projectId,
     activeEventId: active.activeEventId,
@@ -620,21 +726,21 @@ export function computeActiveCampaignSummary(
     provenance: active.provenance,
     isSimulated: active.isSimulated,
     asOfDate: core.asOfLocalDate,
-    netMarketingSpendInr: core.netMarketingSpendInr,
-    campaignIdentifiedExternalPeople: core.campaignIdentifiedExternalPeople,
-    uniqueRegisteredExternalPeople: core.uniqueRegisteredExternalPeople,
-    currentlyConfirmedExternalPeople: core.currentlyConfirmedExternalPeople,
-    registeredVerifiedAttendees: core.registeredVerifiedAttendees,
+    netMarketingSpendInr: core.netMarketingSpendInr + aggSpend,
+    campaignIdentifiedExternalPeople: core.campaignIdentifiedExternalPeople + aggLeads,
+    uniqueRegisteredExternalPeople: core.uniqueRegisteredExternalPeople + aggRegs,
+    currentlyConfirmedExternalPeople: core.currentlyConfirmedExternalPeople + aggConfTotal,
+    registeredVerifiedAttendees: core.registeredVerifiedAttendees + aggAtt,
     walkInVerifiedAttendees: core.walkInVerifiedAttendees,
-    totalUniqueExternalAttendees: core.totalUniqueExternalAttendees,
-    reportedReachSum: core.reportedReachSum,
+    totalUniqueExternalAttendees: core.totalUniqueExternalAttendees + aggAtt,
+    reportedReachSum: core.reportedReachSum + aggReach,
     reportedReachNote:
       'Reported platform reach sum (non-deduplicated aggregate activity, not unique audience size).',
     engagementEventsCount: core.engagementEventsCount,
     planningEnvelopeInr: active.planningReference.marketingEnvelopeInr,
     baseTarget: active.planningReference.baseTarget,
     stretchTarget: active.planningReference.stretchTarget,
-    channels: core.channels,
+    channels: mergedChannels,
     warnings: core.warnings,
   };
 

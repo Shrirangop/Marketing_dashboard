@@ -18,6 +18,7 @@ interface TopBarProps {
 
 const VIEW_LABELS: Record<NavView, string> = {
   overview: 'Overview',
+  campaigns: 'Campaigns',
   simulator: 'Budget Simulator',
   experiments: 'Experiments',
   tasks: 'Execution Tracker',

@@ -179,6 +179,8 @@ function mergeTasks(rawList: unknown, fallbackList: ExecutionTask[]): ExecutionT
       owner: typeof t.owner === 'string' ? t.owner : 'Unassigned',
       dueDate: typeof t.dueDate === 'string' ? t.dueDate : '',
       campaign: typeof t.campaign === 'string' ? t.campaign : 'Operations',
+      linkedCampaignId:
+        typeof t.linkedCampaignId === 'string' ? t.linkedCampaignId : undefined,
       status: VALID_TASK_STATUSES.includes(t.status as TaskStatus)
         ? (t.status as TaskStatus)
         : 'To Do',

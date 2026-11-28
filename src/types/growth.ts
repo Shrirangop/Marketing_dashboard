@@ -1,6 +1,6 @@
 export type DatasetMode = 'plan_2026' | 'historical_2025';
 
-export type NavView = 'overview' | 'simulator' | 'experiments' | 'tasks';
+export type NavView = 'overview' | 'campaigns' | 'simulator' | 'experiments' | 'tasks';
 
 export type ProvenanceType = 'Sourced' | 'Model/Assumed';
 
@@ -410,6 +410,7 @@ export interface ExecutionTask {
   owner: string;
   dueDate: string;
   campaign: string;
+  linkedCampaignId?: string;
   status: TaskStatus;
   impactNotes: string;
   linkedExperimentId?: string;
