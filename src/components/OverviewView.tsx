@@ -264,17 +264,21 @@ export function OverviewView({
             </div>
             <div className="flex items-center justify-between gap-2">
               <span className="truncate">vs 2025 (₹134)</span>
-              <span
-                className={`font-mono-num font-medium whitespace-nowrap shrink-0 ${
-                  summary.blendedCpa <= 134 ? 'text-[#15803D]' : 'text-[#B91C1C]'
-                }`}
-              >
-                {summary.blendedCpa === 134
-                  ? 'Baseline'
-                  : `${summary.blendedCpa < 134 ? '-' : '+'}${formatINR(
-                      Math.abs(summary.blendedCpa - 134)
-                    )}`}
-              </span>
+              {summary.blendedCpa !== null ? (
+                <span
+                  className={`font-mono-num font-medium whitespace-nowrap shrink-0 ${
+                    summary.blendedCpa <= 134 ? 'text-[#15803D]' : 'text-[#B91C1C]'
+                  }`}
+                >
+                  {Math.round(summary.blendedCpa) === 134
+                    ? 'Baseline'
+                    : `${summary.blendedCpa < 134 ? '-' : '+'}${formatINR(
+                        Math.abs(summary.blendedCpa - 134)
+                      )}`}
+                </span>
+              ) : (
+                <span className="font-mono-num text-slate-400 whitespace-nowrap shrink-0">N/A</span>
+              )}
             </div>
           </div>
         </div>
