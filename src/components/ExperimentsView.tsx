@@ -8,6 +8,7 @@ import type {
   Experiment,
   ExperimentStatus,
   OperationalAssumptions,
+  SavedScenario,
   SimulatorChangeRecord,
   ThresholdDirection,
 } from '../types/growth';
@@ -26,13 +27,16 @@ interface ExperimentsViewProps {
   operationalAssumptions: OperationalAssumptions;
   simulatorChannels: ChannelComputed[];
   simulatorChanges: SimulatorChangeRecord[];
+  savedScenarios?: SavedScenario[];
+  activeScenarioId?: string;
   onSaveExperiment: (updated: Experiment) => void;
   onCreateExperiment: (created: Experiment) => void;
   onCreateLinkedTask: (experimentId: string, task: Omit<ExecutionTask, 'id'>) => string;
   onApplyToSimulator: (
     updatedExperiment: Experiment,
     nextOps: OperationalAssumptions,
-    changeRecord: SimulatorChangeRecord
+    changeRecord: SimulatorChangeRecord,
+    targetScenario?: { mode: 'new_custom' | 'existing_custom' | 'working_only'; scenarioId?: string; name?: string }
   ) => void;
 }
 
@@ -74,6 +78,8 @@ export function ExperimentsView({
   operationalAssumptions,
   simulatorChannels,
   simulatorChanges,
+  savedScenarios = [],
+  activeScenarioId = 'preset_base',
   onSaveExperiment,
   onCreateExperiment,
   onCreateLinkedTask,
@@ -142,6 +148,8 @@ export function ExperimentsView({
         tasks={tasks}
         operationalAssumptions={operationalAssumptions}
         simulatorChannels={simulatorChannels}
+        savedScenarios={savedScenarios.filter((s) => s.datasetId === activeDatasetId)}
+        activeScenarioId={activeScenarioId}
         onBack={() => setSelectedId(null)}
         onSaveExperiment={onSaveExperiment}
         onCreateLinkedTask={onCreateLinkedTask}

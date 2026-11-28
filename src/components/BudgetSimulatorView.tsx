@@ -28,7 +28,9 @@ import type {
   BenchmarkDataset,
   BudgetModelSettings,
   DatasetMode,
+  ExecutionTask,
   OperationalAssumptions,
+  SavedScenario,
   TargetBasis,
 } from '../types/growth';
 import {
@@ -42,6 +44,7 @@ import {
   validateHaloPct,
 } from '../utils/calculations';
 import { GrowthLeversPanel } from './GrowthLeversPanel';
+import { ScenarioManagerBar } from './ScenarioManagerBar';
 
 interface BudgetSimulatorViewProps {
   datasetMode: DatasetMode;
@@ -51,6 +54,15 @@ interface BudgetSimulatorViewProps {
   budgetSettings: BudgetModelSettings;
   operationalAssumptions: OperationalAssumptions;
   planComputed: ComputedScenarioOutput;
+  activeScenarioId?: string;
+  savedScenarios?: SavedScenario[];
+  hasUnsavedScenarioEdits?: boolean;
+  benchmarkMismatchMessage?: string | null;
+  tasks?: ExecutionTask[];
+  onSelectScenario?: (scenarioId: string) => void;
+  onSaveNewScenario?: (name: string) => { ok: boolean; error?: string };
+  onSaveChangesToScenario?: () => { ok: boolean; error?: string };
+  onDeleteScenario?: (scenarioId: string) => void;
   onUpdateBudgets: (budgets: Record<string, number>) => void;
   onUpdateBudgetSettings: (settings: BudgetModelSettings, reoptimise?: boolean) => void;
   onToggleChannelLock: (channelId: string) => void;
@@ -71,6 +83,15 @@ export function BudgetSimulatorView({
   budgetSettings,
   operationalAssumptions,
   planComputed,
+  activeScenarioId = 'preset_base',
+  savedScenarios = [],
+  hasUnsavedScenarioEdits = false,
+  benchmarkMismatchMessage = null,
+  tasks = [],
+  onSelectScenario,
+  onSaveNewScenario,
+  onSaveChangesToScenario,
+  onDeleteScenario,
   onUpdateBudgets,
   onUpdateBudgetSettings,
   onToggleChannelLock,
@@ -369,6 +390,22 @@ export function BudgetSimulatorView({
             Switch Overview to 2026 Plan
           </button>
         </div>
+      )}
+
+      {/* Scenario Save / Load / Compare Bar (Update 07) */}
+      {onSelectScenario && onSaveNewScenario && onSaveChangesToScenario && onDeleteScenario && (
+        <ScenarioManagerBar
+          dataset={benchmarkDataset}
+          activeScenarioId={activeScenarioId}
+          savedScenarios={savedScenarios}
+          hasUnsavedEdits={hasUnsavedScenarioEdits}
+          benchmarkMismatchMessage={benchmarkMismatchMessage}
+          tasks={tasks}
+          onSelectScenario={onSelectScenario}
+          onSaveNewScenario={onSaveNewScenario}
+          onSaveChangesToScenario={onSaveChangesToScenario}
+          onDeleteScenario={onDeleteScenario}
+        />
       )}
 
       {/* Planning Controls Card */}

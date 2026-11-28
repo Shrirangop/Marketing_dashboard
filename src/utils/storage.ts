@@ -20,6 +20,7 @@ import type {
   PersistedDashboardState,
   PlannerMode,
   ProjectScopedRecords,
+  SavedScenario,
   SimulatorChangeRecord,
   TargetBasis,
   TaskStatus,
@@ -391,6 +392,8 @@ export function switchDatasetWorkspace(
     tasks: state.tasks,
     campaignRecords: state.campaignRecords,
     simulatorChanges: state.simulatorChanges,
+    savedScenarios: state.savedScenarios ?? [],
+    activeScenarioId: state.activeScenarioId ?? 'preset_base',
     datasetMode: state.datasetMode,
     channelBudgets: state.channelBudgets,
     budgetSettings: state.budgetSettings,
@@ -417,6 +420,10 @@ export function switchDatasetWorkspace(
         tasks: existingTarget.tasks,
         campaignRecords: existingTarget.campaignRecords,
         simulatorChanges: existingTarget.simulatorChanges,
+        savedScenarios: (existingTarget.savedScenarios ?? []).filter(
+          (s) => s.datasetId === targetDataset.id
+        ),
+        activeScenarioId: existingTarget.activeScenarioId ?? 'preset_base',
         datasetMode: existingTarget.datasetMode ?? 'plan_2026',
         channelBudgets: existingTarget.channelBudgets ?? freshTarget.channelBudgets,
         budgetSettings: existingTarget.budgetSettings ?? freshTarget.budgetSettings,
@@ -429,6 +436,8 @@ export function switchDatasetWorkspace(
         tasks: freshTarget.tasks,
         campaignRecords: [],
         simulatorChanges: [],
+        savedScenarios: [],
+        activeScenarioId: 'preset_base',
         datasetMode: freshTarget.datasetMode,
         channelBudgets: freshTarget.channelBudgets,
         budgetSettings: freshTarget.budgetSettings,
@@ -440,6 +449,8 @@ export function switchDatasetWorkspace(
     ...state,
     activeDatasetId: targetDataset.id,
     datasetMode: nextRecords.datasetMode ?? 'plan_2026',
+    activeScenarioId: nextRecords.activeScenarioId ?? 'preset_base',
+    savedScenarios: nextRecords.savedScenarios ?? [],
     channelBudgets: nextRecords.channelBudgets ?? freshTarget.channelBudgets,
     budgetSettings: nextRecords.budgetSettings ?? freshTarget.budgetSettings,
     operationalAssumptions:
@@ -523,6 +534,16 @@ export function loadDashboardState(storageKey = STORAGE_KEY): PersistedDashboard
     const simulatorChanges: SimulatorChangeRecord[] = Array.isArray(parsed.simulatorChanges)
       ? parsed.simulatorChanges
       : [];
+    const savedScenarios: SavedScenario[] = Array.isArray(parsed.savedScenarios)
+      ? parsed.savedScenarios.filter(
+          (s): s is SavedScenario =>
+            Boolean(s && typeof s.id === 'string' && typeof s.name === 'string' && s.datasetId === activeDatasetId)
+        )
+      : [];
+    const activeScenarioId =
+      typeof parsed.activeScenarioId === 'string' && parsed.activeScenarioId.trim()
+        ? parsed.activeScenarioId
+        : 'preset_base';
     const capEnforcement =
       typeof parsed.capEnforcement === 'boolean' ? parsed.capEnforcement : true;
 
@@ -533,6 +554,8 @@ export function loadDashboardState(storageKey = STORAGE_KEY): PersistedDashboard
         tasks,
         campaignRecords,
         simulatorChanges,
+        savedScenarios,
+        activeScenarioId,
         datasetMode,
         channelBudgets,
         budgetSettings,
@@ -544,6 +567,8 @@ export function loadDashboardState(storageKey = STORAGE_KEY): PersistedDashboard
     return {
       activeDatasetId,
       datasetMode,
+      activeScenarioId,
+      savedScenarios,
       channelBudgets,
       budgetSettings,
       operationalAssumptions,
@@ -574,6 +599,8 @@ export function saveDashboardState(
           tasks: state.tasks,
           campaignRecords: state.campaignRecords,
           simulatorChanges: state.simulatorChanges,
+          savedScenarios: state.savedScenarios ?? [],
+          activeScenarioId: state.activeScenarioId ?? 'preset_base',
           datasetMode: state.datasetMode,
           channelBudgets: state.channelBudgets,
           budgetSettings: state.budgetSettings,

@@ -17,6 +17,7 @@ import type {
   ExperimentRecommendation,
   ExperimentStatus,
   OperationalAssumptions,
+  SavedScenario,
   SimulatorChangeRecord,
   ThresholdDirection,
   UserDecisionAction,
@@ -38,13 +39,20 @@ interface ExperimentDetailPanelProps {
   tasks: ExecutionTask[];
   operationalAssumptions: OperationalAssumptions;
   simulatorChannels: ChannelComputed[];
+  savedScenarios?: SavedScenario[];
+  activeScenarioId?: string;
   onBack: () => void;
   onSaveExperiment: (updated: Experiment) => void;
   onCreateLinkedTask: (experimentId: string, task: Omit<ExecutionTask, 'id'>) => string;
   onApplyToSimulator: (
     updatedExperiment: Experiment,
     nextOps: OperationalAssumptions,
-    changeRecord: SimulatorChangeRecord
+    changeRecord: SimulatorChangeRecord,
+    targetScenario?: {
+      mode: 'new_custom' | 'existing_custom' | 'working_only';
+      scenarioId?: string;
+      name?: string;
+    }
   ) => void;
 }
 
@@ -86,6 +94,8 @@ export function ExperimentDetailPanel({
   tasks,
   operationalAssumptions,
   simulatorChannels,
+  savedScenarios = [],
+  activeScenarioId = 'preset_base',
   onBack,
   onSaveExperiment,
   onCreateLinkedTask,
@@ -121,6 +131,16 @@ export function ExperimentDetailPanel({
   const [simConfirmOpen, setSimConfirmOpen] = useState(false);
   const [simAck, setSimAck] = useState(false);
   const [simFeedback, setSimFeedback] = useState<string | null>(null);
+  const isCustomActive =
+    activeScenarioId !== 'preset_base' &&
+    activeScenarioId !== 'preset_stretch' &&
+    savedScenarios.some((s) => s.id === activeScenarioId);
+  const [targetScenarioChoice, setTargetScenarioChoice] = useState<string>(
+    isCustomActive ? activeScenarioId : 'new_custom'
+  );
+  const [newScenarioName, setNewScenarioName] = useState<string>(
+    `${activeScenarioId === 'preset_stretch' ? 'Stretch' : 'Base'} + ${experiment.name}`
+  );
 
   const [showSecondary, setShowSecondary] = useState(false);
 
@@ -211,10 +231,27 @@ export function ExperimentDetailPanel({
       setSimFeedback(res.reason ?? 'Could not apply assumption update.');
       return;
     }
-    onApplyToSimulator(res.nextExperiment, res.nextOps, res.changeRecord);
+    const targetSpec =
+      targetScenarioChoice === 'new_custom'
+        ? {
+            mode: 'new_custom' as const,
+            name: newScenarioName.trim() || `${experiment.name} Scenario`,
+          }
+        : targetScenarioChoice === 'working_only'
+        ? { mode: 'working_only' as const }
+        : { mode: 'existing_custom' as const, scenarioId: targetScenarioChoice };
+    onApplyToSimulator(res.nextExperiment, res.nextOps, res.changeRecord, targetSpec);
     setSimConfirmOpen(false);
     setSimAck(false);
-    setSimFeedback(`Updated ${res.changeRecord.parameterLabel} (${res.changeRecord.newValue}) and recalculated forecast.`);
+    setSimFeedback(
+      `Updated ${res.changeRecord.parameterLabel} (${res.changeRecord.newValue}) and recalculated forecast${
+        targetSpec.mode === 'new_custom'
+          ? ` in new scenario "${targetSpec.name}"`
+          : targetSpec.mode === 'existing_custom'
+          ? ' in selected custom scenario'
+          : ''
+      }.`
+    );
   };
 
   const m = experiment.measurement;
@@ -1496,6 +1533,33 @@ export function ExperimentDetailPanel({
                       </div>
                       <div>
                         <strong>Evidence Source:</strong> {simProposal.sourceLabel}
+                      </div>
+                      <div className="pt-1 space-y-1.5">
+                        <label className="block font-medium text-slate-800">
+                          Target Scenario (preserves Base &amp; Stretch defaults):
+                        </label>
+                        <select
+                          value={targetScenarioChoice}
+                          onChange={(e) => setTargetScenarioChoice(e.target.value)}
+                          className="w-full h-8 px-2 bg-white border border-slate-300 rounded text-slate-900"
+                        >
+                          <option value="new_custom">Save as new custom scenario</option>
+                          {savedScenarios.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              Update custom scenario: {s.name}
+                            </option>
+                          ))}
+                          <option value="working_only">Update current working draft only</option>
+                        </select>
+                        {targetScenarioChoice === 'new_custom' && (
+                          <input
+                            type="text"
+                            value={newScenarioName}
+                            onChange={(e) => setNewScenarioName(e.target.value)}
+                            placeholder="New custom scenario name"
+                            className="w-full h-8 px-2 bg-white border border-slate-300 rounded text-slate-900"
+                          />
+                        )}
                       </div>
                       <p className="text-[11px] text-slate-500 pt-1">
                         Confirming recalculates the shared forward funnel. Channel budget

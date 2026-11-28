@@ -38,6 +38,14 @@ import {
   type ActiveCampaignInput,
   type ActiveObservationInput,
 } from './utils/activeCampaigns';
+import {
+  PRESET_BASE_ID,
+  deleteCustomScenario,
+  hasUnsavedScenarioEdits,
+  loadScenarioWorkingState,
+  saveNewCustomScenario,
+  updateCustomScenario,
+} from './utils/scenarios';
 import { resolveExperimentWithCampaignRecords } from './utils/experiments';
 import {
   createBrowserDataFoundationBackend,
@@ -63,6 +71,7 @@ export default function App() {
   const [state, setState] = useState<PersistedDashboardState>(() => loadDashboardState());
   const [activeView, setActiveView] = useState<NavView>('overview');
   const [taskCampaignFilterId, setTaskCampaignFilterId] = useState<string | null>(null);
+  const [scenarioMismatchMessage, setScenarioMismatchMessage] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [copilotModalOpen, setCopilotModalOpen] = useState(false);
   const [dataManagerOpen, setDataManagerOpen] = useState(false);
@@ -523,19 +532,205 @@ export default function App() {
     return createdId;
   };
 
+  const activeScenarioId = state.activeScenarioId ?? PRESET_BASE_ID;
+  const activeProjectScenarios = useMemo(
+    () =>
+      (state.savedScenarios ?? []).filter(
+        (s) => s.datasetId === activeBenchmarkDataset.id
+      ),
+    [state.savedScenarios, activeBenchmarkDataset.id]
+  );
+
+  const hasUnsavedEditsInScenario = useMemo(
+    () =>
+      hasUnsavedScenarioEdits({
+        working: {
+          channelBudgets: state.channelBudgets,
+          budgetSettings: state.budgetSettings,
+          operationalAssumptions: state.operationalAssumptions,
+        },
+        activeScenarioId,
+        dataset: activeBenchmarkDataset,
+        savedScenarios: activeProjectScenarios,
+      }),
+    [
+      state.channelBudgets,
+      state.budgetSettings,
+      state.operationalAssumptions,
+      activeScenarioId,
+      activeBenchmarkDataset,
+      activeProjectScenarios,
+    ]
+  );
+
+  const handleSelectScenario = (scenarioId: string) => {
+    const loaded = loadScenarioWorkingState({
+      scenarioId,
+      dataset: activeBenchmarkDataset,
+      savedScenarios: activeProjectScenarios,
+    });
+    if (!loaded.ok) return;
+    setScenarioMismatchMessage(loaded.mismatchMessage);
+    setState((prev) => ({
+      ...prev,
+      activeScenarioId: scenarioId,
+      channelBudgets: loaded.working.channelBudgets,
+      budgetSettings: loaded.working.budgetSettings,
+      operationalAssumptions: loaded.working.operationalAssumptions,
+    }));
+  };
+
+  const handleSaveNewScenario = (name: string) => {
+    const res = saveNewCustomScenario({
+      name,
+      dataset: activeBenchmarkDataset,
+      working: {
+        channelBudgets: state.channelBudgets,
+        budgetSettings: state.budgetSettings,
+        operationalAssumptions: state.operationalAssumptions,
+      },
+      existingScenarios: state.savedScenarios ?? [],
+    });
+    if (!res.ok || !res.scenario) {
+      return { ok: false, error: res.error };
+    }
+    setScenarioMismatchMessage(null);
+    setState((prev) => ({
+      ...prev,
+      savedScenarios: res.nextScenarios,
+      activeScenarioId: res.scenario!.id,
+    }));
+    return { ok: true };
+  };
+
+  const handleSaveChangesToScenario = () => {
+    const res = updateCustomScenario({
+      scenarioId: activeScenarioId,
+      dataset: activeBenchmarkDataset,
+      working: {
+        channelBudgets: state.channelBudgets,
+        budgetSettings: state.budgetSettings,
+        operationalAssumptions: state.operationalAssumptions,
+      },
+      existingScenarios: state.savedScenarios ?? [],
+    });
+    if (!res.ok) return { ok: false, error: res.error };
+    setScenarioMismatchMessage(null);
+    setState((prev) => ({
+      ...prev,
+      savedScenarios: res.nextScenarios,
+    }));
+    return { ok: true };
+  };
+
+  const handleDeleteScenario = (scenarioId: string) => {
+    setScenarioMismatchMessage(null);
+    setState((prev) => {
+      const nextList = deleteCustomScenario(prev.savedScenarios ?? [], scenarioId);
+      if (prev.activeScenarioId !== scenarioId) {
+        return { ...prev, savedScenarios: nextList };
+      }
+      const loaded = loadScenarioWorkingState({
+        scenarioId: PRESET_BASE_ID,
+        dataset: activeBenchmarkDataset,
+        savedScenarios: nextList,
+      });
+      return {
+        ...prev,
+        savedScenarios: nextList,
+        activeScenarioId: PRESET_BASE_ID,
+        channelBudgets: loaded.working.channelBudgets,
+        budgetSettings: loaded.working.budgetSettings,
+        operationalAssumptions: loaded.working.operationalAssumptions,
+      };
+    });
+  };
+
   const handleApplyExperimentToSimulator = (
     updatedExperiment: Experiment,
     nextOps: OperationalAssumptions,
-    changeRecord: SimulatorChangeRecord
+    changeRecord: SimulatorChangeRecord,
+    targetScenario?: {
+      mode: 'new_custom' | 'existing_custom' | 'working_only';
+      scenarioId?: string;
+      name?: string;
+    }
   ) => {
-    setState((prev) => ({
-      ...prev,
-      operationalAssumptions: nextOps,
-      experiments: prev.experiments.map((exp) =>
+    setState((prev) => {
+      const nextExperiments = prev.experiments.map((exp) =>
         exp.id === updatedExperiment.id ? updatedExperiment : exp
-      ),
-      simulatorChanges: [changeRecord, ...prev.simulatorChanges],
-    }));
+      );
+      const nextChanges = [changeRecord, ...prev.simulatorChanges];
+
+      if (targetScenario?.mode === 'new_custom') {
+        const baseName = targetScenario.name?.trim() || `${updatedExperiment.name} Scenario`;
+        let candidateName = baseName;
+        let suffix = 2;
+        const existingLower = new Set(
+          (prev.savedScenarios ?? [])
+            .filter((s) => s.datasetId === activeBenchmarkDataset.id)
+            .map((s) => s.name.trim().toLowerCase())
+        );
+        while (existingLower.has(candidateName.toLowerCase()) || candidateName.toLowerCase() === 'base' || candidateName.toLowerCase() === 'stretch') {
+          candidateName = `${baseName} (${suffix++})`;
+        }
+        const saved = saveNewCustomScenario({
+          name: candidateName,
+          dataset: activeBenchmarkDataset,
+          working: {
+            channelBudgets: prev.channelBudgets,
+            budgetSettings: prev.budgetSettings,
+            operationalAssumptions: nextOps,
+          },
+          existingScenarios: prev.savedScenarios ?? [],
+        });
+        if (saved.ok && saved.scenario) {
+          return {
+            ...prev,
+            operationalAssumptions: nextOps,
+            savedScenarios: saved.nextScenarios,
+            activeScenarioId: saved.scenario.id,
+            experiments: nextExperiments,
+            simulatorChanges: nextChanges,
+          };
+        }
+      }
+
+      if (targetScenario?.mode === 'existing_custom' && targetScenario.scenarioId) {
+        const targetObj = (prev.savedScenarios ?? []).find(
+          (s) => s.id === targetScenario.scenarioId && s.datasetId === activeBenchmarkDataset.id
+        );
+        if (targetObj) {
+          const updatedTarget = updateCustomScenario({
+            scenarioId: targetObj.id,
+            dataset: activeBenchmarkDataset,
+            working: {
+              channelBudgets: targetObj.channelBudgets,
+              budgetSettings: targetObj.budgetSettings,
+              operationalAssumptions: nextOps,
+            },
+            existingScenarios: prev.savedScenarios ?? [],
+          });
+          if (updatedTarget.ok) {
+            return {
+              ...prev,
+              savedScenarios: updatedTarget.nextScenarios,
+              operationalAssumptions:
+                prev.activeScenarioId === targetObj.id ? nextOps : prev.operationalAssumptions,
+              experiments: nextExperiments,
+              simulatorChanges: nextChanges,
+            };
+          }
+        }
+      }
+
+      return {
+        ...prev,
+        operationalAssumptions: nextOps,
+        experiments: nextExperiments,
+        simulatorChanges: nextChanges,
+      };
+    });
   };
 
   const handleAddTask = (taskInput: Omit<ExecutionTask, 'id'>) => {
@@ -665,6 +860,15 @@ export default function App() {
               budgetSettings={state.budgetSettings}
               operationalAssumptions={state.operationalAssumptions}
               planComputed={planComputed}
+              activeScenarioId={activeScenarioId}
+              savedScenarios={activeProjectScenarios}
+              hasUnsavedScenarioEdits={hasUnsavedEditsInScenario}
+              benchmarkMismatchMessage={scenarioMismatchMessage}
+              tasks={state.tasks}
+              onSelectScenario={handleSelectScenario}
+              onSaveNewScenario={handleSaveNewScenario}
+              onSaveChangesToScenario={handleSaveChangesToScenario}
+              onDeleteScenario={handleDeleteScenario}
               onUpdateBudgets={handleUpdateBudgets}
               onUpdateBudgetSettings={handleUpdateBudgetSettings}
               onToggleChannelLock={handleToggleChannelLock}
@@ -683,6 +887,8 @@ export default function App() {
               operationalAssumptions={state.operationalAssumptions}
               simulatorChannels={planComputed.channels}
               simulatorChanges={state.simulatorChanges}
+              savedScenarios={activeProjectScenarios}
+              activeScenarioId={activeScenarioId}
               onSaveExperiment={handleSaveExperiment}
               onCreateExperiment={handleCreateExperiment}
               onCreateLinkedTask={handleCreateLinkedTask}

@@ -417,11 +417,29 @@ export interface ExecutionTask {
   isSimulatedSource?: boolean;
 }
 
+export type ScenarioAllocationStrategy = 'optimised' | 'manual';
+
+export interface SavedScenario {
+  id: string;
+  name: string;
+  datasetId: string;
+  baselinePreset: 'base' | 'stretch';
+  allocationStrategy: ScenarioAllocationStrategy;
+  benchmarkSignature: string;
+  channelBudgets: Record<string, number>;
+  budgetSettings: BudgetModelSettings;
+  operationalAssumptions: OperationalAssumptions;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface ProjectScopedRecords {
   experiments: Experiment[];
   tasks: ExecutionTask[];
   campaignRecords: CampaignRecordSnapshot[];
   simulatorChanges: SimulatorChangeRecord[];
+  savedScenarios?: SavedScenario[];
+  activeScenarioId?: string;
   datasetMode?: DatasetMode;
   channelBudgets?: Record<string, number>;
   budgetSettings?: BudgetModelSettings;
@@ -433,6 +451,8 @@ export interface ProjectScopedRecords {
 export interface PersistedDashboardState {
   activeDatasetId: string;
   datasetMode: DatasetMode;
+  activeScenarioId?: string;
+  savedScenarios?: SavedScenario[];
   channelBudgets: Record<string, number>;
   budgetSettings: BudgetModelSettings;
   operationalAssumptions: OperationalAssumptions;
