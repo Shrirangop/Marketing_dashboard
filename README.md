@@ -41,6 +41,23 @@ Growth planning, constrained marketing budget optimisation, operational funnel m
   - Browser storage uses IndexedDB (`risa_growth_data_foundation_v1`) for imported workbooks and active campaign records, with `localStorage` fallback for settings and restricted environments. Clearing browser site data removes imported workbooks; the protected original historical dataset is always retained.
   - Import scope is limited to `.xlsx` workbooks matching the 9-sheet attendee schema in `INR`.
 
+### Update 05: Historical Analytics & Deterministic Performance Diagnosis
+- **Overview Historical Mode (`src/components/HistoricalOverviewPanel.tsx` + `src/utils/historicalAnalytics.ts`)**:
+  - Replaces static historical summaries with live, as-of-cutoff calculations from the selected project's `NormalizedWorkbookDataset` (defaulting to the dataset's final historical date, never today's date).
+  - Global **As-of Date** selector (end-of-day in event timezone) and **Channel** filter (`All Channels` default); targets remain clearly labelled as event-wide.
+  - Headline KPIs (`Verified External Attendance`, `Net Marketing Expenditure`, `Unique Registrations`, `Cost per Verified Attendee`) plus Essential & High-Value KPIs (`Identified People` vs `Campaign Leads`, `Current Confirmations`, `Targets vs Actuals`, `Budget Utilisation`, `CPL`, `CPR`, `Spend Share`, `Attendance Share` of total incl. walk-ins, `Impressions` & aggregate `CTR`).
+  - Set-based Funnel & Leakage breakdown (`Cancelled`, `Waitlisted` with `>7 days` count, `Interested`, plus any non-standard statuses retained separately; `No recorded admission attempt` vs `Unresolved admission attempts` with pre-event/mid-event stage guards and non-nested cohort reconciliation).
+  - Sortable all-channel comparison table (unavailable/zero-denominator values always sort last) with click-to-drill-down and expandable secondary KPIs.
+  - Single reusable trend chart (`src/components/HistoricalTrendChart.tsx`) supporting Daily/Weekly calendar buckets (marking partial weeks), Period/Cumulative modes, `Confirmations` point-in-time snapshots, aggregate `CTR` / `CPR`, and final campaign goal reference line.
+- **Deterministic Performance Diagnosis Rules (No AI)**:
+  - **Acquisition cost**: Flags channels with measurable CPA $\ge 1.25\times$ the campaign-attributed CPA benchmark (suppressed pre-event or when attendance is zero).
+  - **Spend / attendance imbalance**: Flags channels (up to top 2) where spend share exceeds total attendance share by $\ge 10$ percentage points.
+  - **Funnel bottleneck**: Flags channel stage conversions trailing the overall stage benchmark by $\ge 8$ percentage points (with denominator $\ge 10$), or surfaces the largest overall funnel drop stage.
+  - **Declining acquisition efficiency**: Compares the two latest complete calendar weeks ($\le$ as-of date) and flags $\ge 15\%$ relative CPR increase or $\ge 15\%$ relative CTR decline when both denominators are nonzero.
+  - **Waitlist backlog**: Surfaces currently waitlisted people and highlights those waitlisted $>7$ days per growth strategy.
+  - **Admission issue**: Surfaces confirmed registrants with unresolved check-in attempts during/after the event and their channel concentration (suppressed pre-event).
+  - **Target gap**: Compares actuals against the latest effective event-wide target version and displays remaining budget without claiming unspent budget alone explains shortfalls.
+
 ## Reconciliation Against Original Reference (Update 02 §8.2)
 
 Evaluated with `src/utils/calculations.ts` using default `₹300,000` total budget (`₹5,000` reserve, `₹295,000` marketing), `10%` universal halo, and active channel lead caps:
