@@ -54,11 +54,24 @@ Evaluated with `src/utils/calculations.ts` using default `₹300,000` total budg
 - Estimated unique reach (`122,000` / `136,000`) is shown as a scenario assumption only, not derived from spend-response.
 - Unresolved waitlist eligibility defaults to `100%` as an upper-bound planning convention.
 
+### Update 04: Data Foundation & Workbook Import
+- **Canonical 4-layer data model (`src/types/dataFoundation.ts`)**:
+  - **Historical Reference** (`NormalizedWorkbookDataset`): Read-only protected original (`CampusFest 2025`, 9 operational sheets) plus any imported `.xlsx` workbooks.
+  - **Active Campaign** (`ActiveCampaignDataset`): Separate editable working store (preloaded with a clearly labelled `simulated_active` Mumbai 2026 fixture referencing the ₹300,000 envelope and 2,700 Base / 3,000 Stretch targets without presenting simulated rows as observed results).
+  - **Application State** (`ProjectScopedRecords` in `src/utils/storage.ts`): Dataset-scoped plans, budgets, operational assumptions, experiments, tasks, and simulator change logs restored cleanly on project switch.
+  - **Derived Outputs** (`src/utils/dataAnalytics.ts`): Cached historical snapshots, active campaign summaries, granular query aggregates, and dynamic `BenchmarkDataset` derivation with automatic cache invalidation on mutation/import.
+- **Same-Schema Workbook Import (`src/utils/workbookParser.ts` + `src/components/DataManagerModal.tsx`)**:
+  - Stages `.xlsx` uploads without mutating active data; validates all 9 required sheets (`Event`, `Targets`, `Campaigns`, `Daily Marketing`, `People`, `Interest and Engagement`, `Registrations`, `Registration History`, `Check-ins`), required columns, event timezone timestamps, INR currency, stable-ID deduplication vs conflicts, conditional walk-in nullability, and negative spend credits.
+  - Only allows activation when zero critical errors remain; preserves prior valid state on cancellation or persistence failure.
+- **Persistence & Limitations (`src/utils/persistence.ts`)**:
+  - Browser storage uses IndexedDB (`risa_growth_data_foundation_v1`) for imported workbooks and active campaign records, with `localStorage` fallback for settings and restricted environments. Clearing browser site data removes imported workbooks; the protected original historical dataset is always retained.
+  - Import scope is limited to `.xlsx` workbooks matching the 9-sheet attendee schema in `INR`.
+
 ## Development & Tests
 
 ```bash
 npm install --legacy-peer-deps
 npm run lint
 npm run build
-npx tsx --test src/utils/calculations.test.ts
+npx tsx --test src/utils/calculations.test.ts src/utils/experiments.test.ts src/utils/dataFoundation.test.ts
 ```

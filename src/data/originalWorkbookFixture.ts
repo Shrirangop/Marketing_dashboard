@@ -302,7 +302,7 @@ function buildOriginalProtectedDataset(): NormalizedWorkbookDataset {
         });
 
         if (i < spec.confirmed) {
-          const confDate = i % 5 === 0 ? `2025-03-20T16:00:00${TZ}` : `2025-03-10T16:00:00${TZ}`;
+          const confDate = i % 5 === 0 ? `2025-03-20T16:00:00${TZ}` : `2025-03-12T16:00:00${TZ}`;
           // Add intermediate waitlisted step for some to match exact 5,907 unique history rows
           registrationHistory.push({
             history_id: `HIS-${pad(histSeq++, 5)}`,
