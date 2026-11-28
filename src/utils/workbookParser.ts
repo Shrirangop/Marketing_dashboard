@@ -362,20 +362,22 @@ function readSheetRows(
   return { headers, rows };
 }
 
-function stableRecordEqual<T extends Record<string, unknown>>(a: T, b: T): boolean {
-  const keysA = Object.keys(a).sort();
-  const keysB = Object.keys(b).sort();
+function stableRecordEqual<T extends object>(a: T, b: T): boolean {
+  const recA = a as Record<string, unknown>;
+  const recB = b as Record<string, unknown>;
+  const keysA = Object.keys(recA).sort();
+  const keysB = Object.keys(recB).sort();
   if (keysA.length !== keysB.length) return false;
   for (let i = 0; i < keysA.length; i++) {
     if (keysA[i] !== keysB[i]) return false;
-    const va = a[keysA[i]];
-    const vb = b[keysB[i]];
+    const va = recA[keysA[i]];
+    const vb = recB[keysB[i]];
     if (va !== vb) return false;
   }
   return true;
 }
 
-function deduplicateById<T extends Record<string, unknown>>(
+function deduplicateById<T extends object>(
   sheet: OperationalSheetName,
   items: { rowNumber: number; id: string; record: T }[],
   criticalErrors: ImportIssue[]

@@ -2,6 +2,7 @@ import {
   BUDGET_CONSTANTS,
   DEFAULT_BENCHMARK_DATASET,
   createDefaultBudgetSettings,
+  createExperimentsForDataset,
   createInitialState,
   createOperationalPreset,
 } from '../data/seedData';
@@ -112,6 +113,7 @@ export function createSolvedInitialState(
   dataset: BenchmarkDataset = DEFAULT_BENCHMARK_DATASET
 ): PersistedDashboardState {
   const base = createInitialState();
+  const isDefault = dataset.id === DEFAULT_BENCHMARK_DATASET.id;
   const budgetSettings = createDefaultBudgetSettings(dataset);
   const operationalAssumptions = createOperationalPreset('base', dataset.channels);
   const marketingBudget = Math.max(0, budgetSettings.totalBudget - budgetSettings.reserve);
@@ -127,11 +129,40 @@ export function createSolvedInitialState(
     roundToRupees: true,
   });
 
+  const fallbackChannelBudgets = Object.fromEntries(
+    dataset.channels.map((ch) => [ch.id, Math.round(ch.histSpend)])
+  );
+  const channelBudgets = opt.feasible
+    ? opt.allocations
+    : isDefault
+    ? base.channelBudgets
+    : fallbackChannelBudgets;
+  const experiments = isDefault ? base.experiments : createExperimentsForDataset(dataset);
+  const tasks = isDefault ? base.tasks : [];
+
   return {
     ...base,
+    activeDatasetId: dataset.id,
     budgetSettings,
     operationalAssumptions,
-    channelBudgets: opt.feasible ? opt.allocations : base.channelBudgets,
+    channelBudgets,
+    experiments,
+    tasks,
+    campaignRecords: [],
+    simulatorChanges: [],
+    projectRecordsByDataset: {
+      [dataset.id]: {
+        experiments,
+        tasks,
+        campaignRecords: [],
+        simulatorChanges: [],
+        datasetMode: 'plan_2026',
+        channelBudgets,
+        budgetSettings,
+        operationalAssumptions,
+        capEnforcement: true,
+      },
+    },
   };
 }
 
