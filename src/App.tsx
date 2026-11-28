@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BudgetSimulatorView } from './components/BudgetSimulatorView';
 import { CampaignsView } from './components/CampaignsView';
+import { CopilotPanel } from './components/CopilotPanel';
 import { DataManagerModal } from './components/DataManagerModal';
 import { ExecutionTrackerView } from './components/ExecutionTrackerView';
 import { ExperimentsView } from './components/ExperimentsView';
 import { OverviewView } from './components/OverviewView';
-import { ConfirmResetModal, Phase2Modal } from './components/Phase2Modal';
+import { ConfirmResetModal } from './components/Phase2Modal';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { DEFAULT_BENCHMARK_DATASET } from './data/seedData';
@@ -40,12 +41,14 @@ import {
 } from './utils/activeCampaigns';
 import {
   PRESET_BASE_ID,
+  PRESET_STRETCH_ID,
   deleteCustomScenario,
   hasUnsavedScenarioEdits,
   loadScenarioWorkingState,
   saveNewCustomScenario,
   updateCustomScenario,
 } from './utils/scenarios';
+import type { CopilotWorkspaceSnapshot } from './utils/copilotTools';
 import { resolveExperimentWithCampaignRecords } from './utils/experiments';
 import {
   createBrowserDataFoundationBackend,
@@ -733,22 +736,88 @@ export default function App() {
     });
   };
 
-  const handleAddTask = (taskInput: Omit<ExecutionTask, 'id'>) => {
-    setState((prev) => {
-      const existingNums = prev.tasks
-        .map((t) => {
-          const match = /^T-(\d+)$/.exec(t.id);
-          return match ? Number(match[1]) : 0;
-        })
-        .filter((n) => Number.isFinite(n));
-      const nextNum = existingNums.length > 0 ? Math.max(...existingNums) + 1 : 1;
-      const nextId = `T-${String(nextNum).padStart(2, '0')}`;
-      return {
-        ...prev,
-        tasks: [...prev.tasks, { id: nextId, ...taskInput }],
-      };
-    });
+  const handleAddTask = (taskInput: Omit<ExecutionTask, 'id'>): string => {
+    const existingNums = state.tasks
+      .map((t) => {
+        const match = /^T-(\d+)$/.exec(t.id);
+        return match ? Number(match[1]) : 0;
+      })
+      .filter((n) => Number.isFinite(n));
+    const nextNum = existingNums.length > 0 ? Math.max(...existingNums) + 1 : 1;
+    const nextId = `T-${String(nextNum).padStart(2, '0')}`;
+    setState((prev) => ({
+      ...prev,
+      tasks: [...prev.tasks, { id: nextId, ...taskInput }],
+      experiments: taskInput.linkedExperimentId
+        ? prev.experiments.map((exp) =>
+            exp.id === taskInput.linkedExperimentId
+              ? {
+                  ...exp,
+                  linkedTaskIds: exp.linkedTaskIds.includes(nextId)
+                    ? exp.linkedTaskIds
+                    : [...exp.linkedTaskIds, nextId],
+                }
+              : exp
+          )
+        : prev.experiments,
+    }));
+    return nextId;
   };
+
+  const liveSnapshotRef = useRef<{ foundation: DataFoundationSnapshot; state: PersistedDashboardState }>({
+    foundation,
+    state,
+  });
+  liveSnapshotRef.current = { foundation, state };
+
+  const getCopilotSnapshot = useCallback((): CopilotWorkspaceSnapshot => {
+    const { foundation: f, state: s } = liveSnapshotRef.current;
+    return {
+      snapshotId: `SNAP-${f.activeDatasetId}-${Date.now()}`,
+      capturedAt: new Date().toISOString(),
+      datasetsById: f.datasetsById,
+      activeCampaignsByDatasetId: f.activeCampaignsByDatasetId,
+      asOfDateByDatasetId: f.asOfDateByDatasetId,
+      activeDatasetId: s.activeDatasetId,
+      datasetMode: s.datasetMode,
+      activeScenarioId: s.activeScenarioId ?? PRESET_BASE_ID,
+      savedScenarios: s.savedScenarios ?? [],
+      channelBudgets: s.channelBudgets,
+      budgetSettings: s.budgetSettings,
+      operationalAssumptions: s.operationalAssumptions,
+      experiments: s.experiments,
+      campaignRecords: s.campaignRecords,
+      tasks: s.tasks,
+    };
+  }, []);
+
+  const activeScenarioLabel = useMemo(() => {
+    if (activeScenarioId === PRESET_BASE_ID) return 'Base (Preset)';
+    if (activeScenarioId === PRESET_STRETCH_ID) return 'Stretch (Preset)';
+    return (
+      activeProjectScenarios.find((s) => s.id === activeScenarioId)?.name ??
+      'Custom Scenario'
+    );
+  }, [activeScenarioId, activeProjectScenarios]);
+
+  const knownTaskOwners = useMemo(() => {
+    const set = new Set<string>();
+    for (const c of activeWorkbookDataset.campaigns) {
+      if (c.owner_name?.trim()) set.add(c.owner_name.trim());
+    }
+    for (const c of activeCampaignDataset.campaigns) {
+      if (c.owner_name?.trim()) set.add(c.owner_name.trim());
+    }
+    for (const e of resolvedExperiments) {
+      if (e.owner?.trim()) set.add(e.owner.trim());
+    }
+    for (const t of state.tasks) {
+      if (t.owner?.trim() && t.owner.trim().toLowerCase() !== 'unassigned') {
+        set.add(t.owner.trim());
+      }
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [activeWorkbookDataset, activeCampaignDataset, resolvedExperiments, state.tasks]);
 
   const handleUpdateTask = (
     id: string,
@@ -925,9 +994,23 @@ export default function App() {
         onConfirmImport={handleConfirmWorkbookImport}
       />
 
-      <Phase2Modal
+      <CopilotPanel
         open={copilotModalOpen}
         onClose={() => setCopilotModalOpen(false)}
+        getSnapshot={getCopilotSnapshot}
+        activeDatasetId={activeWorkbookDataset.datasetId}
+        activeDatasetName={activeWorkbookDataset.event.event_name}
+        datasetMode={state.datasetMode}
+        activeAsOfDate={activeAsOfDate}
+        activeScenarioName={activeScenarioLabel}
+        activeCampaigns={activeCampaignDataset.campaigns}
+        experiments={resolvedExperiments}
+        knownOwners={knownTaskOwners}
+        onAddTask={handleAddTask}
+        onNavigate={(v) => {
+          if (v !== 'tasks') setTaskCampaignFilterId(null);
+          setActiveView(v);
+        }}
       />
 
       <ConfirmResetModal

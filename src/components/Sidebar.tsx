@@ -118,7 +118,7 @@ export function Sidebar({
         })}
       </nav>
 
-      {/* Reserved Phase 2 Slot */}
+      {/* Embedded AI Growth Copilot Entry Point */}
       <div className="p-4 border-t border-slate-200 shrink-0">
         <button
           type="button"
@@ -126,17 +126,17 @@ export function Sidebar({
             onOpenCopilotSlot();
             onCloseMobile();
           }}
-          className="w-full text-left p-3.5 rounded-md border border-dashed border-slate-300 bg-slate-50/70 hover:bg-slate-100/80 hover:border-slate-400 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
+          className="w-full text-left p-3.5 rounded-md border border-[#1D4ED8]/30 bg-[#1D4ED8]/5 hover:bg-[#1D4ED8]/10 hover:border-[#1D4ED8]/50 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
         >
-          <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
-            <Sparkles className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-            <span className="truncate">AI Copilot (Next Step)</span>
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
+            <Sparkles className="w-3.5 h-3.5 text-[#1D4ED8] shrink-0" />
+            <span className="truncate">AI Growth Copilot</span>
           </div>
-          <div className="mt-1 font-mono-num text-[11px] text-slate-500">
-            Phase 2 · Reserved Slot
+          <div className="mt-1 font-mono-num text-[11px] text-[#1D4ED8] font-medium">
+            Analyst · Free Tier
           </div>
-          <p className="mt-1.5 text-xs text-slate-500 leading-relaxed">
-            Scenario synthesis and campaign anomaly Q&amp;A.
+          <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
+            Evidence-backed diagnostics, what-if models &amp; task drafts.
           </p>
         </button>
       </div>
