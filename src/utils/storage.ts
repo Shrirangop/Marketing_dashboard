@@ -18,17 +18,30 @@ import type {
   OperationalAssumptions,
   OperationalPreset,
   PersistedDashboardState,
+  PlannerMode,
   ProjectScopedRecords,
   SimulatorChangeRecord,
+  TargetBasis,
   TaskStatus,
 } from '../types/growth';
-import { createSolvedInitialState, getChannelBounds } from './calculations';
+import {
+  createSolvedInitialState,
+  getChannelBounds,
+  validateHaloPct,
+  validateOperationalAssumptions,
+} from './calculations';
 
 export const STORAGE_KEY = 'risa_campusfest_mumbai_state_v3';
+const LEGACY_STORAGE_KEYS = [
+  'risa_campusfest_mumbai_state_v2',
+  'risa_campusfest_mumbai_state_v1',
+];
 
 const VALID_MODES: DatasetMode[] = ['plan_2026', 'historical_2025'];
 const VALID_EXP_STATUSES: ExperimentStatus[] = ['Draft', 'Planned', 'Running', 'Paused', 'Completed'];
 const VALID_TASK_STATUSES: TaskStatus[] = ['To Do', 'In Progress', 'Done', 'Blocked'];
+const VALID_PLANNER_MODES: PlannerMode[] = ['budget_led', 'target_led'];
+const VALID_TARGET_BASES: TargetBasis[] = ['total_verified', 'campaign_attributed'];
 const VALID_PRESETS: OperationalPreset[] = ['base', 'stretch', 'custom'];
 
 function normalizeLegacyStatus(raw: unknown, fallback: ExperimentStatus): ExperimentStatus {
@@ -151,7 +164,15 @@ function mergeExperiments(
 function mergeTasks(rawList: unknown, fallbackList: ExecutionTask[]): ExecutionTask[] {
   if (!Array.isArray(rawList)) return fallbackList;
   return rawList
-    .filter((t): t is Partial<ExecutionTask> => Boolean(t && typeof t === 'object' && typeof (t as ExecutionTask).id === 'string' && typeof (t as ExecutionTask).title === 'string'))
+    .filter(
+      (t): t is Partial<ExecutionTask> =>
+        Boolean(
+          t &&
+            typeof t === 'object' &&
+            typeof (t as ExecutionTask).id === 'string' &&
+            typeof (t as ExecutionTask).title === 'string'
+        )
+    )
     .map((t) => ({
       id: t.id!,
       title: t.title!,
@@ -169,11 +190,43 @@ function mergeTasks(rawList: unknown, fallbackList: ExecutionTask[]): ExecutionT
     }));
 }
 
-function mergeBudgetSettings(
+function sanitizeBudgetSettings(
   raw: Partial<BudgetModelSettings> | undefined,
   fallback: BudgetModelSettings
 ): BudgetModelSettings {
   if (!raw || typeof raw !== 'object') return fallback;
+
+  const mode: PlannerMode =
+    raw.mode && VALID_PLANNER_MODES.includes(raw.mode) ? raw.mode : fallback.mode;
+  const targetBasis: TargetBasis =
+    raw.targetBasis && VALID_TARGET_BASES.includes(raw.targetBasis)
+      ? raw.targetBasis
+      : fallback.targetBasis;
+
+  const totalBudget =
+    typeof raw.totalBudget === 'number' && Number.isFinite(raw.totalBudget) && raw.totalBudget >= 0
+      ? raw.totalBudget
+      : fallback.totalBudget;
+
+  const reserve =
+    typeof raw.reserve === 'number' &&
+    Number.isFinite(raw.reserve) &&
+    raw.reserve >= 0 &&
+    raw.reserve <= totalBudget
+      ? raw.reserve
+      : Math.min(fallback.reserve, totalBudget);
+
+  const haloPct =
+    typeof raw.haloPct === 'number' && validateHaloPct(raw.haloPct).valid
+      ? raw.haloPct
+      : fallback.haloPct;
+
+  const targetAttendance =
+    typeof raw.targetAttendance === 'number' &&
+    Number.isFinite(raw.targetAttendance) &&
+    raw.targetAttendance >= 0
+      ? raw.targetAttendance
+      : fallback.targetAttendance;
 
   const lockedChannels: Record<string, boolean> = { ...fallback.lockedChannels };
   if (raw.lockedChannels && typeof raw.lockedChannels === 'object') {
@@ -194,40 +247,25 @@ function mergeBudgetSettings(
   }
 
   return {
-    mode: raw.mode === 'target_led' || raw.mode === 'budget_led' ? raw.mode : fallback.mode,
-    totalBudget:
-      typeof raw.totalBudget === 'number' && Number.isFinite(raw.totalBudget) && raw.totalBudget >= 0
-        ? raw.totalBudget
-        : fallback.totalBudget,
-    reserve:
-      typeof raw.reserve === 'number' && Number.isFinite(raw.reserve) && raw.reserve >= 0
-        ? raw.reserve
-        : fallback.reserve,
-    haloPct:
-      typeof raw.haloPct === 'number' && Number.isFinite(raw.haloPct) && raw.haloPct >= 0 && raw.haloPct <= 100
-        ? raw.haloPct
-        : fallback.haloPct,
-    targetAttendance:
-      typeof raw.targetAttendance === 'number' && Number.isFinite(raw.targetAttendance) && raw.targetAttendance > 0
-        ? raw.targetAttendance
-        : fallback.targetAttendance,
-    targetBasis:
-      raw.targetBasis === 'campaign_attributed' || raw.targetBasis === 'total_verified'
-        ? raw.targetBasis
-        : fallback.targetBasis,
+    mode,
+    totalBudget,
+    reserve,
+    haloPct,
+    targetAttendance,
+    targetBasis,
     lockedChannels,
     elasticities,
   };
 }
 
-function mergeOperationalAssumptions(
+function sanitizeOperationalAssumptions(
   raw: Partial<OperationalAssumptions> | undefined,
   fallback: OperationalAssumptions
 ): OperationalAssumptions {
   if (!raw || typeof raw !== 'object') return fallback;
 
-  const numOr = (val: unknown, def: number, min = 0, max = Infinity) =>
-    typeof val === 'number' && Number.isFinite(val) && val >= min && val <= max ? val : def;
+  const preset: OperationalPreset =
+    raw.preset && VALID_PRESETS.includes(raw.preset) ? raw.preset : fallback.preset;
 
   const channelLeadCaps: Record<string, number | null> = { ...fallback.channelLeadCaps };
   if (raw.channelLeadCaps && typeof raw.channelLeadCaps === 'object') {
@@ -240,120 +278,101 @@ function mergeOperationalAssumptions(
     }
   }
 
-  const preset: OperationalPreset =
-    raw.preset && VALID_PRESETS.includes(raw.preset) ? raw.preset : fallback.preset;
-
-  return {
+  const candidate: OperationalAssumptions = {
     preset,
     creativeRefresh: {
       enabled:
         typeof raw.creativeRefresh?.enabled === 'boolean'
           ? raw.creativeRefresh.enabled
           : fallback.creativeRefresh.enabled,
-      paidSocialUpliftPct: numOr(
-        raw.creativeRefresh?.paidSocialUpliftPct,
-        fallback.creativeRefresh.paidSocialUpliftPct,
-        0
-      ),
+      paidSocialUpliftPct:
+        typeof raw.creativeRefresh?.paidSocialUpliftPct === 'number'
+          ? raw.creativeRefresh.paidSocialUpliftPct
+          : fallback.creativeRefresh.paidSocialUpliftPct,
     },
     earlyLaunch: {
       enabled:
         typeof raw.earlyLaunch?.enabled === 'boolean'
           ? raw.earlyLaunch.enabled
           : fallback.earlyLaunch.enabled,
-      registrationUpliftPct: numOr(
-        raw.earlyLaunch?.registrationUpliftPct,
-        fallback.earlyLaunch.registrationUpliftPct,
-        0
-      ),
+      registrationUpliftPct:
+        typeof raw.earlyLaunch?.registrationUpliftPct === 'number'
+          ? raw.earlyLaunch.registrationUpliftPct
+          : fallback.earlyLaunch.registrationUpliftPct,
     },
     volunteers: {
       enabled:
         typeof raw.volunteers?.enabled === 'boolean'
           ? raw.volunteers.enabled
           : fallback.volunteers.enabled,
-      activeCount: Math.round(
-        numOr(raw.volunteers?.activeCount, fallback.volunteers.activeCount, 0)
-      ),
-      grossLeadsPerVolunteer: numOr(
-        raw.volunteers?.grossLeadsPerVolunteer,
-        fallback.volunteers.grossLeadsPerVolunteer,
-        0
-      ),
-      duplicateDeductionPct: numOr(
-        raw.volunteers?.duplicateDeductionPct,
-        fallback.volunteers.duplicateDeductionPct,
-        0,
-        100
-      ),
-      registrationRatePct: numOr(
-        raw.volunteers?.registrationRatePct,
-        fallback.volunteers.registrationRatePct,
-        0,
-        100
-      ),
-      confirmationRatePct: numOr(
-        raw.volunteers?.confirmationRatePct,
-        fallback.volunteers.confirmationRatePct,
-        0,
-        100
-      ),
-      verifiedAttendanceRatePct: numOr(
-        raw.volunteers?.verifiedAttendanceRatePct,
-        fallback.volunteers.verifiedAttendanceRatePct,
-        0,
-        100
-      ),
+      activeCount:
+        typeof raw.volunteers?.activeCount === 'number'
+          ? raw.volunteers.activeCount
+          : fallback.volunteers.activeCount,
+      grossLeadsPerVolunteer:
+        typeof raw.volunteers?.grossLeadsPerVolunteer === 'number'
+          ? raw.volunteers.grossLeadsPerVolunteer
+          : fallback.volunteers.grossLeadsPerVolunteer,
+      duplicateDeductionPct:
+        typeof raw.volunteers?.duplicateDeductionPct === 'number'
+          ? raw.volunteers.duplicateDeductionPct
+          : fallback.volunteers.duplicateDeductionPct,
+      registrationRatePct:
+        typeof raw.volunteers?.registrationRatePct === 'number'
+          ? raw.volunteers.registrationRatePct
+          : fallback.volunteers.registrationRatePct,
+      confirmationRatePct:
+        typeof raw.volunteers?.confirmationRatePct === 'number'
+          ? raw.volunteers.confirmationRatePct
+          : fallback.volunteers.confirmationRatePct,
+      verifiedAttendanceRatePct:
+        typeof raw.volunteers?.verifiedAttendanceRatePct === 'number'
+          ? raw.volunteers.verifiedAttendanceRatePct
+          : fallback.volunteers.verifiedAttendanceRatePct,
     },
     gateRecovery: {
       enabled:
         typeof raw.gateRecovery?.enabled === 'boolean'
           ? raw.gateRecovery.enabled
           : fallback.gateRecovery.enabled,
-      preventionRatePct: numOr(
-        raw.gateRecovery?.preventionRatePct,
-        fallback.gateRecovery.preventionRatePct,
-        0,
-        100
-      ),
+      preventionRatePct:
+        typeof raw.gateRecovery?.preventionRatePct === 'number'
+          ? raw.gateRecovery.preventionRatePct
+          : fallback.gateRecovery.preventionRatePct,
     },
     waitlistRecovery: {
       enabled:
         typeof raw.waitlistRecovery?.enabled === 'boolean'
           ? raw.waitlistRecovery.enabled
           : fallback.waitlistRecovery.enabled,
-      recoveryRatePct: numOr(
-        raw.waitlistRecovery?.recoveryRatePct,
-        fallback.waitlistRecovery.recoveryRatePct,
-        0,
-        100
-      ),
-      eligibilityPct: numOr(
-        raw.waitlistRecovery?.eligibilityPct,
-        fallback.waitlistRecovery.eligibilityPct,
-        0,
-        100
-      ),
+      recoveryRatePct:
+        typeof raw.waitlistRecovery?.recoveryRatePct === 'number'
+          ? raw.waitlistRecovery.recoveryRatePct
+          : fallback.waitlistRecovery.recoveryRatePct,
+      eligibilityPct:
+        typeof raw.waitlistRecovery?.eligibilityPct === 'number'
+          ? raw.waitlistRecovery.eligibilityPct
+          : fallback.waitlistRecovery.eligibilityPct,
     },
-    walkIns: numOr(raw.walkIns, fallback.walkIns, 0),
+    walkIns: typeof raw.walkIns === 'number' ? raw.walkIns : fallback.walkIns,
     channelLeadCaps,
     enforceLeadCaps:
       typeof raw.enforceLeadCaps === 'boolean' ? raw.enforceLeadCaps : fallback.enforceLeadCaps,
     venueCapacity:
       raw.venueCapacity === null
         ? null
-        : typeof raw.venueCapacity === 'number' && Number.isFinite(raw.venueCapacity) && raw.venueCapacity >= 0
+        : typeof raw.venueCapacity === 'number' && Number.isFinite(raw.venueCapacity)
         ? Math.round(raw.venueCapacity)
         : fallback.venueCapacity,
     estimatedUniqueReach:
       raw.estimatedUniqueReach === null
         ? null
-        : typeof raw.estimatedUniqueReach === 'number' &&
-          Number.isFinite(raw.estimatedUniqueReach) &&
-          raw.estimatedUniqueReach >= 0
+        : typeof raw.estimatedUniqueReach === 'number' && Number.isFinite(raw.estimatedUniqueReach)
         ? Math.round(raw.estimatedUniqueReach)
         : fallback.estimatedUniqueReach,
   };
+
+  return validateOperationalAssumptions(candidate).valid ? candidate : fallback;
 }
 
 /**
@@ -440,7 +459,16 @@ export function loadDashboardState(storageKey = STORAGE_KEY): PersistedDashboard
   if (typeof window === 'undefined') return fallback;
 
   try {
-    const raw = window.localStorage.getItem(storageKey);
+    let raw = window.localStorage.getItem(storageKey);
+    if (!raw && storageKey === STORAGE_KEY) {
+      for (const legacyKey of LEGACY_STORAGE_KEYS) {
+        const candidate = window.localStorage.getItem(legacyKey);
+        if (candidate) {
+          raw = candidate;
+          break;
+        }
+      }
+    }
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<PersistedDashboardState>;
 
@@ -453,6 +481,15 @@ export function loadDashboardState(storageKey = STORAGE_KEY): PersistedDashboard
       parsed.datasetMode && VALID_MODES.includes(parsed.datasetMode)
         ? parsed.datasetMode
         : fallback.datasetMode;
+
+    const budgetSettings = sanitizeBudgetSettings(
+      parsed.budgetSettings,
+      createDefaultBudgetSettings(DEFAULT_BENCHMARK_DATASET)
+    );
+    const operationalAssumptions = sanitizeOperationalAssumptions(
+      parsed.operationalAssumptions,
+      createOperationalPreset('base', DEFAULT_BENCHMARK_DATASET.channels)
+    );
 
     const channelBudgets: Record<string, number> = {};
     if (activeDatasetId === DEFAULT_BENCHMARK_DATASET.id) {
@@ -471,15 +508,6 @@ export function loadDashboardState(storageKey = STORAGE_KEY): PersistedDashboard
         }
       }
     }
-
-    const budgetSettings = mergeBudgetSettings(
-      parsed.budgetSettings,
-      createDefaultBudgetSettings(DEFAULT_BENCHMARK_DATASET)
-    );
-    const operationalAssumptions = mergeOperationalAssumptions(
-      parsed.operationalAssumptions,
-      createOperationalPreset('base', CHANNEL_BENCHMARKS)
-    );
 
     const experiments = mergeExperiments(
       parsed.experiments,
@@ -562,6 +590,11 @@ export function clearDashboardState(storageKey = STORAGE_KEY): PersistedDashboar
   if (typeof window !== 'undefined') {
     try {
       window.localStorage.removeItem(storageKey);
+      if (storageKey === STORAGE_KEY) {
+        for (const legacyKey of LEGACY_STORAGE_KEYS) {
+          window.localStorage.removeItem(legacyKey);
+        }
+      }
     } catch {
       // Ignore storage errors
     }
