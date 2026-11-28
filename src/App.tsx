@@ -549,6 +549,9 @@ export default function App() {
             <OverviewView
               datasetMode={state.datasetMode}
               benchmarkDataset={activeBenchmarkDataset}
+              historicalDataset={activeWorkbookDataset}
+              asOfDate={activeAsOfDate}
+              onChangeAsOfDate={handleChangeAsOfDate}
               historicalMetrics={historicalMetrics}
               activeCampaignSummary={activeCampaignSummary}
               summary={activeComputed.summary}
