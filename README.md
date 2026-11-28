@@ -70,6 +70,17 @@ Growth planning, constrained marketing budget optimisation, operational funnel m
   - Preloaded with a clearly labelled `simulated_active` Mumbai 2026 fixture across all 7 channels (including Paid Social Day 1/Day 2 pre-event observations and an underperforming Creator Partners campaign), leaving the protected historical CampusFest 2025 workbook and simulator assumptions unchanged.
   - Active aggregate-only entries cannot answer person-level deduplicated cross-channel queries or gate/waitlist breakdowns in Copilot until granular person/check-in records are added; persistence relies on browser IndexedDB / `localStorage`.
 
+### Update 08: AI Growth Analyst & Copilot
+- **Embedded Analytical Copilot (`src/components/CopilotPanel.tsx` + `src/utils/copilotClient.ts`)**:
+  - Replaces the reserved Copilot slot with a slide-over analytical assistant displaying active dataset, mode (`Active Plan` vs `Historical`), `As-of` date, active scenario, and starter prompts.
+  - Supports session follow-ups, fresh chat reset, dataset-switch context isolation (invalidating stale task drafts), and clear error/quota notices with retry without disrupting dashboard tools.
+- **Tool-Grounded Analytical Bridge (`src/utils/copilotTools.ts`)**:
+  - Exposes 8 typed functions (`resolve_context`, `query_records`, `calculate_kpi_funnel`, `compare_performance`, `run_what_if_model`, `retrieve_experiments`, `retrieve_tasks`, `propose_task`) backed directly by shared Updates 01–07 data & compute engines.
+  - Supports composable multi-filter queries across all 9 operational workbook sheets, read-only what-if simulations & scenario comparisons, and explicit unsupported-field/aggregate-only disclosures.
+  - Task proposals (`propose_task`) render as editable, project-scoped review cards requiring explicit user confirmation with idempotent persistence into Execution Tracker (`T-XX`).
+- **Server-Side Free-Tier GenAI Endpoint (`src/server/copilotEndpoint.ts` + `server.ts` + `vite.config.ts`)**:
+  - Keeps `GEMINI_API_KEY` and `GROQ_API_KEY` strictly server-side (never bundled to the client) and configures free-tier models only (`gemini-3.8-flash`, `gemini-3.6-flash`, and Groq `openai/gpt-oss-120b` with sequential tool calling).
+
 ## Reconciliation Against Original Reference (Update 02 §8.2)
 
 Evaluated with `src/utils/calculations.ts` using default `₹300,000` total budget (`₹5,000` reserve, `₹295,000` marketing), `10%` universal halo, and active channel lead caps:
