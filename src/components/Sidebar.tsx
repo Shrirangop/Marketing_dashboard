@@ -3,8 +3,8 @@ import {
   CheckSquare,
   FlaskConical,
   Megaphone,
+  MessageSquare,
   Sliders,
-  Sparkles,
   X,
 } from 'lucide-react';
 import type { NavView } from '../types/growth';
@@ -70,7 +70,7 @@ export function Sidebar({
       {/* Primary Navigation */}
       <nav aria-label="Main navigation" className="flex-1 px-3 py-5 space-y-1 overflow-y-auto">
         <div className="px-2.5 pb-2 text-xs font-medium text-slate-500">
-          Command Center
+          Navigation
         </div>
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
@@ -118,7 +118,7 @@ export function Sidebar({
         })}
       </nav>
 
-      {/* Embedded AI Growth Copilot Entry Point */}
+      {/* Growth Copilot Entry Point */}
       <div className="p-4 border-t border-slate-200 shrink-0">
         <button
           type="button"
@@ -126,17 +126,14 @@ export function Sidebar({
             onOpenCopilotSlot();
             onCloseMobile();
           }}
-          className="w-full text-left p-3.5 rounded-md border border-[#1D4ED8]/30 bg-[#1D4ED8]/5 hover:bg-[#1D4ED8]/10 hover:border-[#1D4ED8]/50 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
+          className="w-full text-left p-3 rounded-md border border-slate-200 bg-slate-50/70 hover:bg-slate-100 hover:border-slate-300 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
         >
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
-            <Sparkles className="w-3.5 h-3.5 text-[#1D4ED8] shrink-0" />
-            <span className="truncate">AI Growth Copilot</span>
+            <MessageSquare className="w-3.5 h-3.5 text-[#1D4ED8] shrink-0" />
+            <span className="truncate">Growth Copilot</span>
           </div>
-          <div className="mt-1 font-mono-num text-[11px] text-[#1D4ED8] font-medium">
-            Analyst · Free Tier
-          </div>
-          <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
-            Evidence-backed diagnostics, what-if models &amp; task drafts.
+          <p className="mt-1 text-xs text-slate-500 leading-relaxed">
+            Query actuals, compare scenarios, and draft tasks.
           </p>
         </button>
       </div>
