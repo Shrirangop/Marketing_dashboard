@@ -7,9 +7,10 @@ import {
 import { DEFAULT_BENCHMARK_DATASET, createInitialState } from '../data/seedData';
 import type { ActiveCampaignDataset } from '../types/dataFoundation';
 import {
-  createActiveCampaign,
   computeActiveCampaignOverview,
+  computeActiveInsights,
   computeActiveTrendSeries,
+  createActiveCampaign,
   syncSupportedExperimentSnapshots,
   updateActiveCampaign,
   upsertActiveCampaignObservation,
@@ -425,4 +426,82 @@ test('C15 & C16: Aggregate-only vs granular authoritative reconciliation without
     tasks: state.tasks,
   });
   assert.equal(sim.optimisation.feasible, true);
+});
+
+test('DATA-03: Missing numerators return unavailable (null + reason) without false underperformance, while explicit 0 with valid denominator returns 0%', () => {
+  const base = createSimulatedActiveCampaign(DEFAULT_BENCHMARK_DATASET.id);
+  // Start with a fresh campaign with no prior observations
+  const created = createActiveCampaign(base, {
+    campaignName: 'Missing vs Zero Probe',
+    channel: 'Search',
+    ownerName: 'Dev',
+    startDate: '2026-03-10',
+    deadline: '2026-04-15',
+    status: 'Running',
+    plannedBudgetInr: 20_000,
+    registrationTarget: 100,
+    attendanceTarget: 80,
+  });
+  assert.equal(created.ok, true);
+  const cid = created.createdCampaign!.campaign_id;
+
+  // Missing numerators: 1,000 impressions + null clicks, 100 leads + null regs, null conf, null att
+  const missingObs = upsertActiveCampaignObservation(created.nextActive, {
+    campaignId: cid,
+    reportingDate: '2026-03-10',
+    netSpendInr: 5_000,
+    impressions: 1_000,
+    clicks: null,
+    reportedReach: null,
+    newLeads: 100,
+    newRegistrations: null,
+    confirmedCountEod: null,
+    newVerifiedAttendees: null,
+  });
+  assert.equal(missingObs.ok, true);
+
+  const ovMissing = computeActiveCampaignOverview(missingObs.nextActive);
+  const rowMissing = ovMissing.rows.find((r) => r.campaignId === cid)!;
+  assert.equal(rowMissing.ctrPct.status, 'unavailable');
+  assert.equal(rowMissing.ctrPct.value, null);
+  assert.ok(rowMissing.ctrPct.reason);
+  assert.equal(rowMissing.leadToRegPct.status, 'unavailable');
+  assert.equal(rowMissing.leadToRegPct.value, null);
+  assert.ok(rowMissing.leadToRegPct.reason);
+  assert.equal(rowMissing.regToConfirmPct.status, 'unavailable');
+  assert.equal(rowMissing.regToConfirmPct.value, null);
+  assert.equal(rowMissing.confirmToAttendPct.status, 'unavailable');
+  assert.equal(rowMissing.confirmToAttendPct.value, null);
+  assert.equal(rowMissing.registrationProgressPct.status, 'unavailable');
+  assert.equal(rowMissing.registrationProgressPct.value, null);
+
+  // No false underperformance insights triggered for the missing-numerator campaign
+  const insightsMissing = computeActiveInsights(ovMissing);
+  assert.equal(
+    insightsMissing.some((i) => i.title.includes('Missing vs Zero Probe')),
+    false
+  );
+
+  // Explicit 0 numerator with valid positive denominator -> 0% (status === 'ok', value === 0)
+  const explicitZero = upsertActiveCampaignObservation(created.nextActive, {
+    campaignId: cid,
+    reportingDate: '2026-03-10',
+    netSpendInr: 5_000,
+    impressions: 1_000,
+    clicks: 0,
+    reportedReach: null,
+    newLeads: 100,
+    newRegistrations: 0,
+    confirmedCountEod: null,
+    newVerifiedAttendees: null,
+  });
+  assert.equal(explicitZero.ok, true);
+  const ovZero = computeActiveCampaignOverview(explicitZero.nextActive);
+  const rowZero = ovZero.rows.find((r) => r.campaignId === cid)!;
+  assert.equal(rowZero.ctrPct.status, 'ok');
+  assert.equal(rowZero.ctrPct.value, 0);
+  assert.equal(rowZero.leadToRegPct.status, 'ok');
+  assert.equal(rowZero.leadToRegPct.value, 0);
+  assert.equal(rowZero.cprInr.status, 'unavailable');
+  assert.equal(rowZero.cprInr.value, null);
 });

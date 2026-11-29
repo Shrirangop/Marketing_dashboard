@@ -74,7 +74,7 @@ const STATUS_OPTIONS: ActiveCampaignStatus[] = [
 ];
 
 function fmtCurrency2(val: number | null): string {
-  if (val === null || !Number.isFinite(val)) return 'Unavailable';
+  if (val === null || !Number.isFinite(val)) return '—';
   return `₹${val.toLocaleString('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
@@ -83,7 +83,7 @@ function fmtCurrency2(val: number | null): string {
 
 function fmtRate(rate: RateMetric, suffix = '%', decimals = 1): string {
   if (rate.status === 'unavailable' || rate.value === null || !Number.isFinite(rate.value)) {
-    return 'Unavailable';
+    return '—';
   }
   return `${rate.value.toFixed(decimals)}${suffix}`;
 }
@@ -825,8 +825,15 @@ export function CampaignsView({
             </span>
           </div>
           <div className="mt-2 pt-2 border-t border-slate-100 text-xs flex justify-between">
-            <span className="text-slate-500">CPR: {fmtCurrency2(overview.totals.cprInr.value)}</span>
-            <span className="font-mono-num text-slate-800">L→R {fmtRate(overview.totals.leadToRegPct)}</span>
+            <span className="text-slate-500" title={overview.totals.cprInr.reason ?? undefined}>
+              CPR: {fmtCurrency2(overview.totals.cprInr.value)}
+            </span>
+            <span
+              className="font-mono-num text-slate-800"
+              title={overview.totals.leadToRegPct.reason ?? undefined}
+            >
+              L→R {fmtRate(overview.totals.leadToRegPct)}
+            </span>
           </div>
         </div>
 
@@ -948,7 +955,13 @@ export function CampaignsView({
                         {row.currentConfirmed !== null ? formatNumber(row.currentConfirmed) : '—'}
                       </div>
                       <div className="text-[10px] text-slate-500">
-                        CPR {fmtCurrency2(row.cprInr.value)}
+                        <span title={row.cprInr.reason ?? undefined}>
+                          CPR {fmtCurrency2(row.cprInr.value)}
+                        </span>
+                        {' · '}
+                        <span title={row.leadToRegPct.reason ?? undefined}>
+                          L→R {fmtRate(row.leadToRegPct)}
+                        </span>
                       </div>
                     </td>
                     <td className="py-3 px-3 text-right font-mono-num whitespace-nowrap">

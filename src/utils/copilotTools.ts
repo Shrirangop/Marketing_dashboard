@@ -612,10 +612,15 @@ function execQueryRecords(
     });
 
     const aggSpend = filteredAgg.reduce((s, r) => s + (r.net_spend_inr ?? 0), 0);
+    const hasAnySpend = filteredAgg.some((r) => r.net_spend_inr !== null);
     const aggLeads = filteredAgg.reduce((s, r) => s + (r.new_leads ?? 0), 0);
+    const hasAnyLeads = filteredAgg.some((r) => r.new_leads !== null);
     const aggRegs = filteredAgg.reduce((s, r) => s + (r.new_registrations ?? 0), 0);
+    const hasAnyRegs = filteredAgg.some((r) => r.new_registrations !== null);
     const aggImp = filteredAgg.reduce((s, r) => s + (r.impressions ?? 0), 0);
+    const hasAnyImp = filteredAgg.some((r) => r.impressions !== null);
     const aggClicks = filteredAgg.reduce((s, r) => s + (r.clicks ?? 0), 0);
+    const hasAnyClicks = filteredAgg.some((r) => r.clicks !== null);
     const aggReach = filteredAgg.reduce((s, r) => s + (r.reported_reach ?? 0), 0);
     const aggAtt = filteredAgg.reduce((s, r) => s + (r.new_verified_attendees ?? 0), 0);
     const hasAnyAtt = filteredAgg.some((r) => r.new_verified_attendees !== null);
@@ -636,10 +641,15 @@ function execQueryRecords(
       {
         key: string;
         spendInr: number;
+        hasSpend: boolean;
         leads: number;
+        hasLeads: boolean;
         registrations: number;
+        hasRegs: boolean;
         impressions: number;
+        hasImp: boolean;
         clicks: number;
+        hasClicks: boolean;
         reportedReachSum: number;
         latestConfirmed: number;
         verifiedAttendees: number | null;
@@ -661,19 +671,39 @@ function execQueryRecords(
       const cur = groupsMap.get(key) ?? {
         key,
         spendInr: 0,
+        hasSpend: false,
         leads: 0,
+        hasLeads: false,
         registrations: 0,
+        hasRegs: false,
         impressions: 0,
+        hasImp: false,
         clicks: 0,
+        hasClicks: false,
         reportedReachSum: 0,
         latestConfirmed: 0,
         verifiedAttendees: null,
       };
-      cur.spendInr += r.net_spend_inr ?? 0;
-      cur.leads += r.new_leads ?? 0;
-      cur.registrations += r.new_registrations ?? 0;
-      cur.impressions += r.impressions ?? 0;
-      cur.clicks += r.clicks ?? 0;
+      if (r.net_spend_inr !== null) {
+        cur.hasSpend = true;
+        cur.spendInr += r.net_spend_inr;
+      }
+      if (r.new_leads !== null) {
+        cur.hasLeads = true;
+        cur.leads += r.new_leads;
+      }
+      if (r.new_registrations !== null) {
+        cur.hasRegs = true;
+        cur.registrations += r.new_registrations;
+      }
+      if (r.impressions !== null) {
+        cur.hasImp = true;
+        cur.impressions += r.impressions;
+      }
+      if (r.clicks !== null) {
+        cur.hasClicks = true;
+        cur.clicks += r.clicks;
+      }
       cur.reportedReachSum += r.reported_reach ?? 0;
       if (r.new_verified_attendees !== null) {
         cur.verifiedAttendees = (cur.verifiedAttendees ?? 0) + r.new_verified_attendees;
@@ -682,11 +712,42 @@ function execQueryRecords(
     }
 
     const groups = Array.from(groupsMap.values()).map((g) => ({
-      ...g,
-      cprInr: g.registrations > 0 ? round2(g.spendInr / g.registrations) : null,
-      cplInr: g.leads > 0 ? round2(g.spendInr / g.leads) : null,
-      ctrPct: g.impressions > 0 ? round2((g.clicks / g.impressions) * 100) : null,
-      leadToRegPct: g.leads > 0 ? round2((g.registrations / g.leads) * 100) : null,
+      key: g.key,
+      spendInr: g.spendInr,
+      leads: g.hasLeads ? g.leads : null,
+      registrations: g.hasRegs ? g.registrations : null,
+      impressions: g.hasImp ? g.impressions : null,
+      clicks: g.hasClicks ? g.clicks : null,
+      reportedReachSum: g.reportedReachSum,
+      latestConfirmed: g.latestConfirmed,
+      verifiedAttendees: g.verifiedAttendees,
+      cprInr: g.hasSpend && g.hasRegs && g.registrations > 0 ? round2(g.spendInr / g.registrations) : null,
+      cplInr: g.hasSpend && g.hasLeads && g.leads > 0 ? round2(g.spendInr / g.leads) : null,
+      ctrPct: g.hasClicks && g.hasImp && g.impressions > 0 ? round2((g.clicks / g.impressions) * 100) : null,
+      leadToRegPct:
+        g.hasRegs && g.hasLeads && g.leads > 0 ? round2((g.registrations / g.leads) * 100) : null,
+      rateUnavailableReasons: {
+        ctrPct: !g.hasClicks
+          ? 'Clicks not recorded.'
+          : !g.hasImp || g.impressions <= 0
+          ? 'Impressions missing or zero.'
+          : null,
+        leadToRegPct: !g.hasRegs
+          ? 'Registrations not recorded.'
+          : !g.hasLeads || g.leads <= 0
+          ? 'Identified leads missing or zero.'
+          : null,
+        cprInr: !g.hasSpend
+          ? 'Spend not recorded.'
+          : !g.hasRegs || g.registrations <= 0
+          ? 'Registrations missing or zero.'
+          : null,
+        cplInr: !g.hasSpend
+          ? 'Spend not recorded.'
+          : !g.hasLeads || g.leads <= 0
+          ? 'Identified leads missing or zero.'
+          : null,
+      },
     }));
 
     return {
@@ -711,22 +772,51 @@ function execQueryRecords(
         aggregates: {
           observationRows: filteredAgg.length,
           netSpendInr: aggSpend,
-          identifiedLeads: aggLeads,
-          registrations: aggRegs,
+          identifiedLeads: hasAnyLeads ? aggLeads : null,
+          registrations: hasAnyRegs ? aggRegs : null,
           latestConfirmedSnapshotSum: aggConfirmed,
           verifiedAttendees: hasAnyAtt ? aggAtt : null,
-          impressions: aggImp,
-          clicks: aggClicks,
+          impressions: hasAnyImp ? aggImp : null,
+          clicks: hasAnyClicks ? aggClicks : null,
           reportedReachSum: aggReach,
           reportedReachCaveat: 'Reported reach is summed daily aggregate, not globally deduplicated.',
-          cprInr: aggRegs > 0 ? round2(aggSpend / aggRegs) : null,
-          cplInr: aggLeads > 0 ? round2(aggSpend / aggLeads) : null,
-          ctrPct: aggImp > 0 ? round2((aggClicks / aggImp) * 100) : null,
-          leadToRegPct: aggLeads > 0 ? round2((aggRegs / aggLeads) * 100) : null,
+          cprInr: hasAnySpend && hasAnyRegs && aggRegs > 0 ? round2(aggSpend / aggRegs) : null,
+          cplInr: hasAnySpend && hasAnyLeads && aggLeads > 0 ? round2(aggSpend / aggLeads) : null,
+          ctrPct:
+            hasAnyClicks && hasAnyImp && aggImp > 0 ? round2((aggClicks / aggImp) * 100) : null,
+          leadToRegPct:
+            hasAnyRegs && hasAnyLeads && aggLeads > 0 ? round2((aggRegs / aggLeads) * 100) : null,
           cpaInr:
-            hasAnyAtt && aggAtt > 0
+            hasAnySpend && hasAnyAtt && aggAtt > 0
               ? round2(aggSpend / aggAtt)
               : null,
+          rateUnavailableReasons: {
+            ctrPct: !hasAnyClicks
+              ? 'Clicks not recorded.'
+              : !hasAnyImp || aggImp <= 0
+              ? 'Impressions missing or zero.'
+              : null,
+            leadToRegPct: !hasAnyRegs
+              ? 'Registrations not recorded.'
+              : !hasAnyLeads || aggLeads <= 0
+              ? 'Identified leads missing or zero.'
+              : null,
+            cprInr: !hasAnySpend
+              ? 'Spend not recorded.'
+              : !hasAnyRegs || aggRegs <= 0
+              ? 'Registrations missing or zero.'
+              : null,
+            cplInr: !hasAnySpend
+              ? 'Spend not recorded.'
+              : !hasAnyLeads || aggLeads <= 0
+              ? 'Identified leads missing or zero.'
+              : null,
+            cpaInr: !hasAnySpend
+              ? 'Spend not recorded.'
+              : !hasAnyAtt || aggAtt <= 0
+              ? 'Verified attendees not recorded or zero.'
+              : null,
+          },
         },
         groups: groups.slice(0, 50),
         campaignsOverview: overview.rows.filter(
@@ -1383,6 +1473,13 @@ function execCalculateKpiFunnel(
           cprInr: roundDisplay(overview.totals.cprInr.value, 2),
           cpaInr: roundDisplay(overview.totals.cpaInr.value, 2),
           leadToRegPct: roundDisplay(overview.totals.leadToRegPct.value, 2),
+          rateUnavailableReasons: {
+            ctrPct: overview.totals.ctrPct.reason,
+            cplInr: overview.totals.cplInr.reason,
+            cprInr: overview.totals.cprInr.reason,
+            cpaInr: overview.totals.cpaInr.reason,
+            leadToRegPct: overview.totals.leadToRegPct.reason,
+          },
           registrationTargetTotal: overview.totals.registrationTargetTotal,
           attendanceTargetTotal: overview.totals.attendanceTargetTotal,
         },
@@ -1399,6 +1496,12 @@ function execCalculateKpiFunnel(
           cplInr: roundDisplay(c.cplInr.value, 2),
           cpaInr: roundDisplay(c.cpaInr.value, 2),
           ctrPct: roundDisplay(c.ctrPct.value, 2),
+          rateUnavailableReasons: {
+            cprInr: c.cprInr.reason,
+            cplInr: c.cplInr.reason,
+            cpaInr: c.cpaInr.reason,
+            ctrPct: c.ctrPct.reason,
+          },
         })),
         campaigns: overview.rows.map((r) => ({
           campaignId: r.campaignId,
@@ -1413,9 +1516,20 @@ function execCalculateKpiFunnel(
           registrations: r.registrations,
           currentConfirmed: r.currentConfirmed,
           verifiedAttendees: r.verifiedAttendees,
+          ctrPct: roundDisplay(r.ctrPct.value, 2),
           cprInr: roundDisplay(r.cprInr.value, 2),
           cpaInr: roundDisplay(r.cpaInr.value, 2),
           leadToRegPct: roundDisplay(r.leadToRegPct.value, 2),
+          regToConfirmPct: roundDisplay(r.regToConfirmPct.value, 2),
+          confirmToAttendPct: roundDisplay(r.confirmToAttendPct.value, 2),
+          rateUnavailableReasons: {
+            ctrPct: r.ctrPct.reason,
+            cprInr: r.cprInr.reason,
+            cpaInr: r.cpaInr.reason,
+            leadToRegPct: r.leadToRegPct.reason,
+            regToConfirmPct: r.regToConfirmPct.reason,
+            confirmToAttendPct: r.confirmToAttendPct.reason,
+          },
           limitations: r.limitations,
         })),
         insights,
