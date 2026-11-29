@@ -1,10 +1,12 @@
 import { Database, Menu, RotateCcw } from 'lucide-react';
+import { HISTORICAL_SYNTHETIC_FIDELITY_LABEL } from '../data/originalWorkbookFixture';
 import type { DatasetMode, NavView } from '../types/growth';
 
 interface TopBarProps {
   activeView: NavView;
   datasetMode: DatasetMode;
   datasetName: string;
+  isHistoricalSynthetic?: boolean;
   baseTarget: number;
   stretchTarget: number;
   histAttendees: number;
@@ -28,6 +30,7 @@ export function TopBar({
   activeView,
   datasetMode,
   datasetName,
+  isHistoricalSynthetic = false,
   baseTarget,
   stretchTarget,
   histAttendees,
@@ -91,6 +94,7 @@ export function TopBar({
               type="button"
               onClick={() => onChangeDataset('historical_2025')}
               aria-pressed={datasetMode === 'historical_2025'}
+              title={isHistoricalSynthetic ? HISTORICAL_SYNTHETIC_FIDELITY_LABEL : undefined}
               className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1D4ED8] ${
                 datasetMode === 'historical_2025'
                   ? 'bg-white text-slate-900 shadow-xs'
@@ -98,6 +102,7 @@ export function TopBar({
               }`}
             >
               Historical ({asOfDate}: {histAttendees.toLocaleString('en-US')})
+              {isHistoricalSynthetic ? ' · Synthetic' : ''}
             </button>
           </div>
 
@@ -109,10 +114,14 @@ export function TopBar({
             id="mobile-dataset-select"
             value={datasetMode}
             onChange={(e) => onChangeDataset(e.target.value as DatasetMode)}
+            title={isHistoricalSynthetic ? HISTORICAL_SYNTHETIC_FIDELITY_LABEL : undefined}
             className="md:hidden h-8 px-2 text-xs font-medium text-slate-800 bg-slate-100 border border-slate-200 rounded-md max-w-[132px] truncate focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1D4ED8]"
           >
             <option value="plan_2026">Active Plan ({baseTarget.toLocaleString('en-US')})</option>
-            <option value="historical_2025">Historical ({histAttendees.toLocaleString('en-US')})</option>
+            <option value="historical_2025">
+              Historical ({histAttendees.toLocaleString('en-US')})
+              {isHistoricalSynthetic ? ` — ${HISTORICAL_SYNTHETIC_FIDELITY_LABEL}` : ''}
+            </option>
           </select>
 
           <button

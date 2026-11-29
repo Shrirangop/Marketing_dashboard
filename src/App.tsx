@@ -891,6 +891,9 @@ export default function App() {
           activeView={activeView}
           datasetMode={state.datasetMode}
           datasetName={activeBenchmarkDataset.name}
+          isHistoricalSynthetic={
+            activeWorkbookDataset.provenance === 'supplied_historical_synthetic'
+          }
           baseTarget={activeBenchmarkDataset.baseTarget}
           stretchTarget={activeBenchmarkDataset.stretchTarget}
           histAttendees={historicalMetrics.totalUniqueExternalAttendees}
@@ -950,6 +953,9 @@ export default function App() {
             <BudgetSimulatorView
               datasetMode={state.datasetMode}
               benchmarkDataset={activeBenchmarkDataset}
+              isHistoricalSynthetic={
+                activeWorkbookDataset.provenance === 'supplied_historical_synthetic'
+              }
               onSwitchToPlan={() => handleChangeDataset('plan_2026')}
               channelBudgets={state.channelBudgets}
               budgetSettings={state.budgetSettings}
@@ -1027,6 +1033,9 @@ export default function App() {
         getSnapshot={getCopilotSnapshot}
         activeDatasetId={activeWorkbookDataset.datasetId}
         activeDatasetName={activeWorkbookDataset.event.event_name}
+        isHistoricalSynthetic={
+          activeWorkbookDataset.provenance === 'supplied_historical_synthetic'
+        }
         datasetMode={state.datasetMode}
         activeAsOfDate={activeAsOfDate}
         activeScenarioName={activeScenarioLabel}

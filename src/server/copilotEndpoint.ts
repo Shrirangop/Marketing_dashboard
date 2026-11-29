@@ -462,10 +462,13 @@ export function getCopilotServerStatus(overrideConfig?: CopilotServerConfig): Co
 
 export function buildCopilotSystemPrompt(ctx: CopilotClientContext): string {
   const dsList = ctx.availableDatasets
-    .map(
-      (d) =>
-        `- ${d.datasetId}: "${d.eventName}" (${d.provenance}, history ${d.historyStart}..${d.historyEnd}, event ${d.eventStart}..${d.eventEnd}, channels: ${d.channels.join(', ')})`
-    )
+    .map((d) => {
+      const fidelity =
+        d.provenance === 'supplied_historical_synthetic'
+          ? `; ${d.provenanceNote ?? 'Reconstructed from workbook channel totals; row-level details are synthetic'}`
+          : '';
+      return `- ${d.datasetId}: "${d.eventName}" (${d.provenance}${fidelity}, history ${d.historyStart}..${d.historyEnd}, event ${d.eventStart}..${d.eventEnd}, channels: ${d.channels.join(', ')})`;
+    })
     .join('\n');
 
   const scenList = ctx.availableScenarios
