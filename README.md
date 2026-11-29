@@ -107,6 +107,19 @@ Evaluated with `src/utils/calculations.ts` using default `₹300,000` total budg
 - Estimated unique reach (`122,000` / `136,000`) is shown as a scenario assumption only, not derived from spend-response.
 - Unresolved waitlist eligibility defaults to `100%` as an upper-bound planning convention.
 
+## Known limitations
+
+Deferred from the internal bug audit (`RISA_Bug_Audit_Developer_Handoff.md`); fixed items: AI-01, AI-04, AI-06, BUD-01–03, CAM-01, DATA-03.
+
+- Persistence is browser-local (IndexedDB + `localStorage`). Data does not sync across devices. Storage write failures are not yet surfaced to the user, and reset/recovery edge cases are untested (STO-01–05).
+- Applying an experiment to a saved scenario replaces its whole assumptions object and can skip manual-edit validation (EXP-01–03). A linked-task ID may not be returned reliably (EXP-04).
+- Mixed simulated/observed data is labelled at dataset level, not per record. Cross-field checks (clicks ≤ impressions, cohort consistency) are incomplete (CAM-02, CAM-03).
+- For imported alternative datasets, the copilot and dashboard can resolve different historical benchmarks (AI-02, BUD-06). The simulator heading is fixed to Mumbai 2026 (BUD-05).
+- Copilot retry may duplicate the failed prompt in model context (AI-03). Long multi-tool conversations can hit free-tier quotas; failures now time out and show a retry message (AI-05).
+- Numeric fields validate on every keystroke (BUD-04).
+- Campaign delete is not implemented (create and edit are).
+- Free-tier LLM keys (Gemini first, Groq fallback): answers may be slow or briefly unavailable under rate limits.
+
 ## Development & Tests
 
 ```bash
