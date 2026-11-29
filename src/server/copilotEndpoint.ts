@@ -15,10 +15,26 @@ export interface CopilotServerConfig {
   geminiApiKeys?: string[];
   groqApiKey?: string;
   groqApiKeys?: string[];
+  openrouterApiKey?: string;
+  openrouterApiKeys?: string[];
+  githubModelsToken?: string;
+  githubModelsTokens?: string[];
   defaultProvider?: string;
   defaultModel?: string;
   allowCustomModelIds?: boolean;
 }
+
+type OpenAICompatCaller = (params: {
+  apiKey: string;
+  model: string;
+  messages: Record<string, unknown>[];
+  tools: Record<string, unknown>[];
+  signal?: AbortSignal;
+}) => Promise<{
+  content?: string | null;
+  toolCalls?: { id: string; name: string; argumentsJson: string }[];
+  rawAssistantMessage?: Record<string, unknown>;
+}>;
 
 export interface CopilotEndpointDeps {
   config?: CopilotServerConfig;
@@ -37,17 +53,9 @@ export interface CopilotEndpointDeps {
     functionCalls?: { id?: string; name?: string; args?: Record<string, unknown> }[];
     candidateContent?: Content;
   }>;
-  callGroq?: (params: {
-    apiKey: string;
-    model: string;
-    messages: Record<string, unknown>[];
-    tools: Record<string, unknown>[];
-    signal?: AbortSignal;
-  }) => Promise<{
-    content?: string | null;
-    toolCalls?: { id: string; name: string; argumentsJson: string }[];
-    rawAssistantMessage?: Record<string, unknown>;
-  }>;
+  callGroq?: OpenAICompatCaller;
+  callOpenRouter?: OpenAICompatCaller;
+  callGithubModels?: OpenAICompatCaller;
 }
 
 const MAX_HISTORY_MESSAGES = 16;
@@ -305,7 +313,14 @@ function isRealKey(val: string | undefined): val is string {
   if (!val) return false;
   const t = val.trim();
   if (!t) return false;
-  if (t === 'MY_GEMINI_API_KEY' || t === 'MY_GROQ_API_KEY') return false;
+  if (
+    t === 'MY_GEMINI_API_KEY' ||
+    t === 'MY_GROQ_API_KEY' ||
+    t === 'MY_OPENROUTER_API_KEY' ||
+    t === 'MY_GITHUB_MODELS_TOKEN'
+  ) {
+    return false;
+  }
   return true;
 }
 
@@ -326,7 +341,7 @@ function collectOrderedEnvKeys(
     }
   };
 
-  if (explicitList && explicitList.length > 0) {
+  if (explicitList !== undefined) {
     for (const k of explicitList) push(k);
     return ordered;
   }
@@ -368,6 +383,8 @@ function collectOrderedEnvKeys(
 interface ResolvedKeysConfig {
   groqKeys: string[];
   geminiKeys: string[];
+  openrouterKeys: string[];
+  githubKeys: string[];
   defaultProvider: string;
   defaultModel: string;
 }
@@ -378,25 +395,57 @@ function resolveKeysConfig(override?: CopilotServerConfig): ResolvedKeysConfig {
       (override.geminiApiKey !== undefined ||
         override.geminiApiKeys !== undefined ||
         override.groqApiKey !== undefined ||
-        override.groqApiKeys !== undefined)
+        override.groqApiKeys !== undefined ||
+        override.openrouterApiKey !== undefined ||
+        override.openrouterApiKeys !== undefined ||
+        override.githubModelsToken !== undefined ||
+        override.githubModelsTokens !== undefined)
   );
 
   const groqKeys = usesOverride
-    ? collectOrderedEnvKeys('GROQ_API_KEY', 'GROQ_API_KEYS', override?.groqApiKeys, override?.groqApiKey)
+    ? override?.groqApiKeys !== undefined || override?.groqApiKey !== undefined
+      ? collectOrderedEnvKeys('GROQ_API_KEY', 'GROQ_API_KEYS', override?.groqApiKeys, override?.groqApiKey)
+      : []
     : collectOrderedEnvKeys('GROQ_API_KEY', 'GROQ_API_KEYS');
 
   const geminiKeys = usesOverride
-    ? collectOrderedEnvKeys(
-        'GEMINI_API_KEY',
-        'GEMINI_API_KEYS',
-        override?.geminiApiKeys,
-        override?.geminiApiKey
-      )
+    ? override?.geminiApiKeys !== undefined || override?.geminiApiKey !== undefined
+      ? collectOrderedEnvKeys(
+          'GEMINI_API_KEY',
+          'GEMINI_API_KEYS',
+          override?.geminiApiKeys,
+          override?.geminiApiKey
+        )
+      : []
     : collectOrderedEnvKeys('GEMINI_API_KEY', 'GEMINI_API_KEYS');
+
+  const openrouterKeys = usesOverride
+    ? override?.openrouterApiKeys !== undefined || override?.openrouterApiKey !== undefined
+      ? collectOrderedEnvKeys(
+          'OPENROUTER_API_KEY',
+          'OPENROUTER_API_KEYS',
+          override?.openrouterApiKeys,
+          override?.openrouterApiKey
+        )
+      : []
+    : collectOrderedEnvKeys('OPENROUTER_API_KEY', 'OPENROUTER_API_KEYS');
+
+  const githubKeys = usesOverride
+    ? override?.githubModelsTokens !== undefined || override?.githubModelsToken !== undefined
+      ? collectOrderedEnvKeys(
+          'GITHUB_MODELS_TOKEN',
+          'GITHUB_MODELS_TOKENS',
+          override?.githubModelsTokens,
+          override?.githubModelsToken
+        )
+      : []
+    : collectOrderedEnvKeys('GITHUB_MODELS_TOKEN', 'GITHUB_MODELS_TOKENS');
 
   return {
     groqKeys,
     geminiKeys,
+    openrouterKeys,
+    githubKeys,
     defaultProvider: override?.defaultProvider ?? process.env.COPILOT_PROVIDER?.trim() ?? '',
     defaultModel: override?.defaultModel ?? process.env.COPILOT_MODEL?.trim() ?? '',
   };
@@ -406,31 +455,42 @@ export function getCopilotServerStatus(overrideConfig?: CopilotServerConfig): Co
   const cfg = resolveKeysConfig(overrideConfig);
   const hasGroq = cfg.groqKeys.length > 0;
   const hasGemini = cfg.geminiKeys.length > 0;
+  const hasOpenRouter = cfg.openrouterKeys.length > 0;
+  const hasGithub = cfg.githubKeys.length > 0;
 
-  const models = FREE_TIER_MODEL_CATALOG.filter((m) =>
-    m.provider === 'groq' ? hasGroq : hasGemini
-  );
+  const hasProvider: Record<CopilotProviderId, boolean> = {
+    gemini: hasGemini,
+    groq: hasGroq,
+    openrouter: hasOpenRouter,
+    github: hasGithub,
+  };
 
-  // Priority: Gemini Flash first, then Groq (unless COPILOT_PROVIDER explicitly selects groq)
-  let defaultProvider: CopilotProviderId | null = null;
-  let defaultModel: string | null = null;
-  const fallbackOrder: CopilotProviderId[] = [];
+  const models = FREE_TIER_MODEL_CATALOG.filter((m) => hasProvider[m.provider]);
 
-  if (cfg.defaultProvider === 'groq' && hasGroq) {
-    defaultProvider = 'groq';
-    defaultModel = cfg.defaultModel || 'openai/gpt-oss-120b';
-    fallbackOrder.push('groq');
-    if (hasGemini) fallbackOrder.push('gemini');
-  } else if (hasGemini) {
-    defaultProvider = 'gemini';
-    defaultModel = cfg.defaultModel || 'gemini-3.8-flash';
-    fallbackOrder.push('gemini');
-    if (hasGroq) fallbackOrder.push('groq');
-  } else if (hasGroq) {
-    defaultProvider = 'groq';
-    defaultModel = cfg.defaultModel || 'openai/gpt-oss-120b';
-    fallbackOrder.push('groq');
-  }
+  const baseOrder: CopilotProviderId[] = ['gemini', 'groq', 'openrouter', 'github'];
+  const configuredOrder = baseOrder.filter((p) => hasProvider[p]);
+  const explicitDefault =
+    cfg.defaultProvider &&
+    (baseOrder as string[]).includes(cfg.defaultProvider) &&
+    hasProvider[cfg.defaultProvider as CopilotProviderId]
+      ? (cfg.defaultProvider as CopilotProviderId)
+      : null;
+
+  // Priority: Gemini Flash first, then Groq, then OpenRouter, then GitHub Models (unless COPILOT_PROVIDER explicitly selects another)
+  const fallbackOrder: CopilotProviderId[] = explicitDefault
+    ? [explicitDefault, ...configuredOrder.filter((p) => p !== explicitDefault)]
+    : configuredOrder;
+
+  const defaultProvider: CopilotProviderId | null = fallbackOrder[0] ?? null;
+  const defaultModelByProvider: Record<CopilotProviderId, string> = {
+    gemini: GEMINI_WATERFALL_MODELS[0],
+    groq: OPENAI_COMPAT_PROVIDERS.groq.defaultModel,
+    openrouter: OPENAI_COMPAT_PROVIDERS.openrouter.defaultModel,
+    github: OPENAI_COMPAT_PROVIDERS.github.defaultModel,
+  };
+  const defaultModel: string | null = defaultProvider
+    ? cfg.defaultModel || defaultModelByProvider[defaultProvider]
+    : null;
 
   const available = Boolean(defaultProvider && defaultModel);
 
@@ -439,6 +499,16 @@ export function getCopilotServerStatus(overrideConfig?: CopilotServerConfig): Co
     summaryParts.push(`Gemini (${cfg.geminiKeys.length} key${cfg.geminiKeys.length > 1 ? 's' : ''})`);
   }
   if (hasGroq) summaryParts.push(`Groq (${cfg.groqKeys.length} key${cfg.groqKeys.length > 1 ? 's' : ''})`);
+  if (hasOpenRouter) {
+    summaryParts.push(
+      `OpenRouter (${cfg.openrouterKeys.length} key${cfg.openrouterKeys.length > 1 ? 's' : ''})`
+    );
+  }
+  if (hasGithub) {
+    summaryParts.push(
+      `GitHub Models (${cfg.githubKeys.length} key${cfg.githubKeys.length > 1 ? 's' : ''})`
+    );
+  }
 
   return {
     available,
@@ -447,16 +517,20 @@ export function getCopilotServerStatus(overrideConfig?: CopilotServerConfig): Co
     configuredProviders: {
       gemini: hasGemini,
       groq: hasGroq,
+      openrouter: hasOpenRouter,
+      github: hasGithub,
     },
     keyCounts: {
       groq: cfg.groqKeys.length,
       gemini: cfg.geminiKeys.length,
+      ...(hasOpenRouter ? { openrouter: cfg.openrouterKeys.length } : {}),
+      ...(hasGithub ? { github: cfg.githubKeys.length } : {}),
     },
     fallbackOrder,
     models,
     message: available
       ? `Waterfall active (${summaryParts.join(' → ')}) · Free tier only.`
-      : 'No free-tier GenAI API key is configured on the server. Set GROQ_API_KEY_1..N or GEMINI_API_KEY_1..N in .env to enable live Copilot inference; all dashboard tabs remain fully functional.',
+      : 'No free-tier GenAI API key is configured on the server. Set GROQ_API_KEY_1..N, GEMINI_API_KEY_1..N, OPENROUTER_API_KEY, or GITHUB_MODELS_TOKEN in .env to enable live Copilot inference; all dashboard tabs remain fully functional.',
   };
 }
 
@@ -650,6 +724,8 @@ function buildGroqMessages(
   for (const step of turnSteps) {
     const canReuseNative =
       step.provider === 'groq' ||
+      step.provider === 'openrouter' ||
+      step.provider === 'github' ||
       (!step.provider &&
         step.modelTurnPayload &&
         typeof step.modelTurnPayload === 'object' &&
@@ -691,6 +767,45 @@ interface WaterfallCandidate {
   apiKey: string;
   keySlot: number;
   cooldownKey: string;
+  keyCooldownKey: string;
+}
+
+const GEMINI_WATERFALL_MODELS = [
+  'gemini-3.8-flash',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash-lite',
+] as const;
+
+type OpenAICompatProviderId = 'groq' | 'openrouter' | 'github';
+
+const OPENAI_COMPAT_PROVIDERS: Record<
+  OpenAICompatProviderId,
+  {
+    baseUrl: string;
+    defaultModel: string;
+    label: string;
+  }
+> = {
+  groq: {
+    baseUrl: 'https://api.groq.com/openai/v1',
+    defaultModel: 'openai/gpt-oss-120b',
+    label: 'Groq',
+  },
+  openrouter: {
+    baseUrl: 'https://openrouter.ai/api/v1',
+    defaultModel: 'openai/gpt-oss-120b:free',
+    label: 'OpenRouter',
+  },
+  github: {
+    baseUrl: 'https://models.inference.ai.azure.com',
+    defaultModel: 'gpt-4o-mini',
+    label: 'GitHub Models',
+  },
+};
+
+function clearCandidateCooldown(cooldowns: Map<string, number>, cand: WaterfallCandidate): void {
+  cooldowns.delete(cand.cooldownKey);
+  cooldowns.delete(cand.keyCooldownKey);
 }
 
 function buildWaterfallCandidates(params: {
@@ -702,66 +817,91 @@ function buildWaterfallCandidates(params: {
 }): WaterfallCandidate[] {
   const { requestedProvider, requestedModel, cfg, now, cooldowns } = params;
 
-  const geminiModels = ['gemini-3.8-flash', 'gemini-3.6-flash'];
+  const trimmedReqModel = requestedModel?.trim();
+  const isKnownGemini = (mdl: string | undefined): mdl is string =>
+    Boolean(mdl && (GEMINI_WATERFALL_MODELS as readonly string[]).includes(mdl));
+
   const preferredGeminiModel =
-    requestedModel && geminiModels.includes(requestedModel) ? requestedModel : 'gemini-3.8-flash';
+    requestedProvider === 'gemini' && trimmedReqModel
+      ? trimmedReqModel
+      : (!requestedProvider || requestedProvider === 'auto') && isKnownGemini(trimmedReqModel)
+        ? trimmedReqModel
+        : isKnownGemini(cfg.defaultModel)
+          ? cfg.defaultModel
+          : GEMINI_WATERFALL_MODELS[0];
 
-  const groqModel =
-    requestedModel && requestedProvider === 'groq' ? requestedModel : 'openai/gpt-oss-120b';
+  const geminiModelOrder = [
+    preferredGeminiModel,
+    ...GEMINI_WATERFALL_MODELS.filter((m) => m !== preferredGeminiModel),
+  ];
 
-  // Priority order: Gemini Flash first, then Groq (unless caller explicitly chose Groq)
-  const providerOrder: CopilotProviderId[] =
-    requestedProvider === 'groq'
-      ? ['groq', 'gemini']
-      : ['gemini', 'groq'];
+  const resolveOpenAICompatModel = (prov: OpenAICompatProviderId): string =>
+    (requestedProvider === prov && trimmedReqModel) ||
+    (cfg.defaultProvider === prov && cfg.defaultModel) ||
+    OPENAI_COMPAT_PROVIDERS[prov].defaultModel;
+
+  // Priority order: Gemini Flash -> Groq -> OpenRouter -> GitHub Models (unless caller or env explicitly chose another)
+  const baseOrder: CopilotProviderId[] = ['gemini', 'groq', 'openrouter', 'github'];
+  const keysByProvider: Record<CopilotProviderId, string[]> = {
+    gemini: cfg.geminiKeys,
+    groq: cfg.groqKeys,
+    openrouter: cfg.openrouterKeys,
+    github: cfg.githubKeys,
+  };
+
+  let primaryProvider: CopilotProviderId | null = null;
+  if (requestedProvider && requestedProvider !== 'auto') {
+    primaryProvider = requestedProvider;
+  } else if (
+    cfg.defaultProvider &&
+    (baseOrder as string[]).includes(cfg.defaultProvider) &&
+    keysByProvider[cfg.defaultProvider as CopilotProviderId].length > 0
+  ) {
+    primaryProvider = cfg.defaultProvider as CopilotProviderId;
+  }
+
+  const providerOrder: CopilotProviderId[] = primaryProvider
+    ? [primaryProvider, ...baseOrder.filter((p) => p !== primaryProvider)]
+    : baseOrder;
 
   const allCandidates: WaterfallCandidate[] = [];
 
   for (const prov of providerOrder) {
-    if (prov === 'groq') {
-      cfg.groqKeys.forEach((apiKey, idx) => {
-        const keySlot = idx + 1;
-        allCandidates.push({
-          provider: 'groq',
-          model: groqModel,
-          apiKey,
-          keySlot,
-          cooldownKey: `groq:${groqModel}:${keySlot}`,
+    if (prov === 'gemini') {
+      for (const geminiModel of geminiModelOrder) {
+        cfg.geminiKeys.forEach((apiKey, idx) => {
+          const keySlot = idx + 1;
+          allCandidates.push({
+            provider: 'gemini',
+            model: geminiModel,
+            apiKey,
+            keySlot,
+            cooldownKey: `gemini:${geminiModel}:${keySlot}`,
+            keyCooldownKey: `gemini:key:${keySlot}`,
+          });
         });
-      });
+      }
     } else {
-      cfg.geminiKeys.forEach((apiKey, idx) => {
+      const model = resolveOpenAICompatModel(prov);
+      keysByProvider[prov].forEach((apiKey, idx) => {
         const keySlot = idx + 1;
         allCandidates.push({
-          provider: 'gemini',
-          model: preferredGeminiModel,
+          provider: prov,
+          model,
           apiKey,
           keySlot,
-          cooldownKey: `gemini:${preferredGeminiModel}:${keySlot}`,
+          cooldownKey: `${prov}:${model}:${keySlot}`,
+          keyCooldownKey: `${prov}:key:${keySlot}`,
         });
       });
     }
-  }
-
-  // Secondary Gemini fallback (gemini-3.6-flash) when auto-routing and primary Gemini/Groq fail or saturate
-  if (!requestedModel && preferredGeminiModel !== 'gemini-3.6-flash') {
-    cfg.geminiKeys.forEach((apiKey, idx) => {
-      const keySlot = idx + 1;
-      allCandidates.push({
-        provider: 'gemini',
-        model: 'gemini-3.6-flash',
-        apiKey,
-        keySlot,
-        cooldownKey: `gemini:gemini-3.6-flash:${keySlot}`,
-      });
-    });
   }
 
   // Try non-cooled-down candidates first, then cooled-down candidates as last-resort recovery
   const active: WaterfallCandidate[] = [];
   const cooled: WaterfallCandidate[] = [];
   for (const c of allCandidates) {
-    const until = cooldowns.get(c.cooldownKey) ?? 0;
+    const until = Math.max(cooldowns.get(c.cooldownKey) ?? 0, cooldowns.get(c.keyCooldownKey) ?? 0);
     if (until > now) cooled.push(c);
     else active.push(c);
   }
@@ -859,49 +999,74 @@ export async function handleCopilotTurn(
       };
     });
 
-  const groqCaller =
-    deps.callGroq ??
-    (async ({ apiKey, model: mdl, messages: msgs, tools, signal }) => {
-      const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-        },
-        signal,
-        body: JSON.stringify({
-          model: mdl,
-          messages: msgs,
-          tools,
-          tool_choice: 'auto',
-          parallel_tool_calls: false,
-          temperature: 0.2,
-        }),
-      });
-      if (!resp.ok) {
-        const errText = await resp.text().catch(() => resp.statusText);
-        throw new Error(`Groq HTTP ${resp.status}: ${errText}`);
-      }
-      const json = (await resp.json()) as {
-        choices?: {
-          message?: {
-            role?: string;
-            content?: string | null;
-            tool_calls?: { id: string; type: string; function: { name: string; arguments: string } }[];
-          };
-        }[];
-      };
-      const msg = json.choices?.[0]?.message;
-      return {
-        content: msg?.content ?? null,
-        toolCalls: (msg?.tool_calls ?? []).map((tc) => ({
-          id: tc.id,
-          name: tc.function.name,
-          argumentsJson: tc.function.arguments || '{}',
-        })),
-        rawAssistantMessage: msg as Record<string, unknown> | undefined,
-      };
+  const callOpenAICompatible = async (
+    baseUrl: string,
+    providerLabel: string,
+    params: Parameters<OpenAICompatCaller>[0]
+  ) => {
+    const { apiKey, model: mdl, messages: msgs, tools, signal } = params;
+    const resp = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      signal,
+      body: JSON.stringify({
+        model: mdl,
+        messages: msgs,
+        tools,
+        tool_choice: 'auto',
+        parallel_tool_calls: false,
+        temperature: 0.2,
+      }),
     });
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => resp.statusText);
+      throw new Error(`${providerLabel} HTTP ${resp.status}: ${errText}`);
+    }
+    const json = (await resp.json()) as {
+      choices?: {
+        message?: {
+          role?: string;
+          content?: string | null;
+          tool_calls?: { id: string; type: string; function: { name: string; arguments: string } }[];
+        };
+      }[];
+    };
+    const msg = json.choices?.[0]?.message;
+    return {
+      content: msg?.content ?? null,
+      toolCalls: (msg?.tool_calls ?? []).map((tc) => ({
+        id: tc.id,
+        name: tc.function.name,
+        argumentsJson: tc.function.arguments || '{}',
+      })),
+      rawAssistantMessage: msg as Record<string, unknown> | undefined,
+    };
+  };
+
+  const openAICompatCallers: Record<OpenAICompatProviderId, OpenAICompatCaller> = {
+    groq:
+      deps.callGroq ??
+      ((p) => callOpenAICompatible(OPENAI_COMPAT_PROVIDERS.groq.baseUrl, OPENAI_COMPAT_PROVIDERS.groq.label, p)),
+    openrouter:
+      deps.callOpenRouter ??
+      ((p) =>
+        callOpenAICompatible(
+          OPENAI_COMPAT_PROVIDERS.openrouter.baseUrl,
+          OPENAI_COMPAT_PROVIDERS.openrouter.label,
+          p
+        )),
+    github:
+      deps.callGithubModels ??
+      ((p) =>
+        callOpenAICompatible(
+          OPENAI_COMPAT_PROVIDERS.github.baseUrl,
+          OPENAI_COMPAT_PROVIDERS.github.label,
+          p
+        )),
+  };
 
   const failureReasons: string[] = [];
   let lastCode = 'PROVIDER_ERROR';
@@ -943,7 +1108,7 @@ export async function handleCopilotTurn(
               };
             }
           }
-          cooldowns.delete(cand.cooldownKey);
+          clearCandidateCooldown(cooldowns, cand);
           return {
             kind: 'tool_calls',
             provider: cand.provider,
@@ -960,11 +1125,11 @@ export async function handleCopilotTurn(
 
         const answer = res.text?.trim() ?? '';
         if (!answer) {
-          failureReasons.push(`gemini#${cand.keySlot}: empty response`);
+          failureReasons.push(`gemini:${cand.model}#${cand.keySlot}: empty response`);
           lastCode = 'EMPTY_MODEL_RESPONSE';
           continue;
         }
-        cooldowns.delete(cand.cooldownKey);
+        clearCandidateCooldown(cooldowns, cand);
         return {
           kind: 'final',
           provider: cand.provider,
@@ -975,15 +1140,16 @@ export async function handleCopilotTurn(
         };
       }
 
-      // Groq candidate (sequential tool calling enforced via parallel_tool_calls: false)
+      // OpenAI-compatible candidate (Groq, OpenRouter, GitHub Models; sequential tool calling via parallel_tool_calls: false)
       const messages = buildGroqMessages(
         systemInstruction,
         trimmedHistory,
         req.userMessage,
         turnSteps
       );
-      const groqRes = await withProviderTimeout(timeoutMs, (signal) =>
-        groqCaller({
+      const compatCaller = openAICompatCallers[cand.provider];
+      const compatRes = await withProviderTimeout(timeoutMs, (signal) =>
+        compatCaller({
           apiKey: cand.apiKey,
           model: cand.model,
           messages,
@@ -992,10 +1158,10 @@ export async function handleCopilotTurn(
         })
       );
 
-      if (groqRes.toolCalls && groqRes.toolCalls.length > 0) {
+      if (compatRes.toolCalls && compatRes.toolCalls.length > 0) {
         const parsedCalls: { id: string; name: string; args: Record<string, unknown> }[] = [];
         let malformedArgs = false;
-        for (const tc of groqRes.toolCalls) {
+        for (const tc of compatRes.toolCalls) {
           if (!ALLOWED_COPILOT_TOOLS.has(tc.name as never)) {
             return {
               kind: 'error',
@@ -1017,11 +1183,11 @@ export async function handleCopilotTurn(
           }
         }
         if (malformedArgs) {
-          failureReasons.push(`groq#${cand.keySlot}: malformed tool arguments`);
+          failureReasons.push(`${cand.provider}#${cand.keySlot}: malformed tool arguments`);
           lastCode = 'INVALID_TOOL_ARGUMENTS';
           continue;
         }
-        cooldowns.delete(cand.cooldownKey);
+        clearCandidateCooldown(cooldowns, cand);
         return {
           kind: 'tool_calls',
           provider: cand.provider,
@@ -1029,7 +1195,7 @@ export async function handleCopilotTurn(
           keySlot: cand.keySlot,
           fallbackUsed,
           calls: parsedCalls,
-          modelTurnPayload: groqRes.rawAssistantMessage ?? {
+          modelTurnPayload: compatRes.rawAssistantMessage ?? {
             role: 'assistant',
             content: null,
             tool_calls: parsedCalls.map((c) => ({
@@ -1041,13 +1207,13 @@ export async function handleCopilotTurn(
         };
       }
 
-      const answer = groqRes.content?.trim() ?? '';
+      const answer = compatRes.content?.trim() ?? '';
       if (!answer) {
-        failureReasons.push(`groq#${cand.keySlot}: empty response`);
+        failureReasons.push(`${cand.provider}:${cand.model}#${cand.keySlot}: empty response`);
         lastCode = 'EMPTY_MODEL_RESPONSE';
         continue;
       }
-      cooldowns.delete(cand.cooldownKey);
+      clearCandidateCooldown(cooldowns, cand);
       return {
         kind: 'final',
         provider: cand.provider,
@@ -1059,8 +1225,12 @@ export async function handleCopilotTurn(
     } catch (err) {
       const classified = classifyProviderError(err);
       lastCode = classified.code;
-      cooldowns.set(cand.cooldownKey, nowFn() + classified.cooldownMs);
-      failureReasons.push(`${cand.provider}#${cand.keySlot} (${classified.code})`);
+      const cooldownUntil = nowFn() + classified.cooldownMs;
+      cooldowns.set(cand.cooldownKey, cooldownUntil);
+      if (classified.code === 'AUTH_ERROR') {
+        cooldowns.set(cand.keyCooldownKey, cooldownUntil);
+      }
+      failureReasons.push(`${cand.provider}:${cand.model}#${cand.keySlot} (${classified.code})`);
     }
   }
 

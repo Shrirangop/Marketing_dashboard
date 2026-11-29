@@ -707,6 +707,10 @@ test('Waterfall fallback: Gemini Flash priority -> Gemini keys 1..3 -> Groq keys
   assert.equal(wfStatus.defaultModel, 'gemini-3.8-flash');
   assert.deepEqual(wfStatus.fallbackOrder, ['gemini', 'groq']);
   assert.deepEqual(wfStatus.keyCounts, { groq: 2, gemini: 3 });
+  assert.deepEqual(
+    wfStatus.models.map((m) => m.id),
+    ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'openai/gpt-oss-120b']
+  );
 
   // 1. Gemini #1 exhausts -> Gemini #2 succeeds
   const triedKeys1: string[] = [];
@@ -769,7 +773,7 @@ test('Waterfall fallback: Gemini Flash priority -> Gemini keys 1..3 -> Groq keys
   );
   assert.deepEqual(triedKeysCooldown, ['gem-k2']);
 
-  // 2. All Gemini keys + Groq #1 exhaust -> Groq #2 succeeds, even mid-turn after a Gemini tool call!
+  // 2. All Gemini models/keys + Groq #1 exhaust -> Groq #2 succeeds, even mid-turn after a Gemini tool call!
   const midTurnOrder: string[] = [];
   let sawToolResultInGroq = false;
   const resMidTurn = await handleCopilotTurn(
@@ -811,12 +815,12 @@ test('Waterfall fallback: Gemini Flash priority -> Gemini keys 1..3 -> Groq keys
       },
       nowMs: () => now + 120_000, // after cooldown expiry
       cooldownStore: new Map(),
-      callGemini: async ({ apiKey }) => {
-        midTurnOrder.push(apiKey);
+      callGemini: async ({ apiKey, model }) => {
+        midTurnOrder.push(`${model}:${apiKey}`);
         throw new Error('429 RESOURCE_EXHAUSTED');
       },
-      callGroq: async ({ apiKey, messages }) => {
-        midTurnOrder.push(apiKey);
+      callGroq: async ({ apiKey, model, messages }) => {
+        midTurnOrder.push(`${model}:${apiKey}`);
         if (apiKey !== 'groq-k2') {
           throw new Error('429 Too Many Requests');
         }
@@ -825,7 +829,19 @@ test('Waterfall fallback: Gemini Flash priority -> Gemini keys 1..3 -> Groq keys
       },
     }
   );
-  assert.deepEqual(midTurnOrder, ['gem-k1', 'gem-k2', 'gem-k3', 'groq-k1', 'groq-k2']);
+  assert.deepEqual(midTurnOrder, [
+    'gemini-3.8-flash:gem-k1',
+    'gemini-3.8-flash:gem-k2',
+    'gemini-3.8-flash:gem-k3',
+    'gemini-3.6-flash:gem-k1',
+    'gemini-3.6-flash:gem-k2',
+    'gemini-3.6-flash:gem-k3',
+    'gemini-3.5-flash-lite:gem-k1',
+    'gemini-3.5-flash-lite:gem-k2',
+    'gemini-3.5-flash-lite:gem-k3',
+    'openai/gpt-oss-120b:groq-k1',
+    'openai/gpt-oss-120b:groq-k2',
+  ]);
   assert.equal(sawToolResultInGroq, true);
   assert.equal(resMidTurn.kind, 'final');
   if (resMidTurn.kind === 'final') {
@@ -899,7 +915,88 @@ test('Waterfall fallback: Gemini Flash priority -> Gemini keys 1..3 -> Groq keys
     assert.equal(failStr.includes(k), false);
   }
 
-  // 5. Cross-provider mid-turn continuation (Groq tool call -> Gemini 3.6 Flash fallback) preserves skip_thought_signature_validator
+  // 5. Gemini model waterfall: 3.8-flash -> 3.6-flash -> 3.5-flash-lite with per-model cooldowns
+  const modelWaterfallAttempts: string[] = [];
+  const resLiteFallback = await handleCopilotTurn(
+    {
+      provider: 'auto',
+      clientContext: ctx,
+      history: [],
+      userMessage: 'Test fallback to Gemini 3.5 Flash-Lite.',
+      turnSteps: [],
+    },
+    {
+      config: {
+        geminiApiKeys: ['gem-k1', 'gem-k2'],
+        groqApiKeys: ['groq-k1'],
+      },
+      cooldownStore: new Map(),
+      callGemini: async ({ apiKey, model }) => {
+        modelWaterfallAttempts.push(`${model}:${apiKey}`);
+        if (model !== 'gemini-3.5-flash-lite') {
+          throw new Error('429 RESOURCE_EXHAUSTED');
+        }
+        return { text: 'Answered by gemini-3.5-flash-lite on key 1' };
+      },
+    }
+  );
+  assert.deepEqual(modelWaterfallAttempts, [
+    'gemini-3.8-flash:gem-k1',
+    'gemini-3.8-flash:gem-k2',
+    'gemini-3.6-flash:gem-k1',
+    'gemini-3.6-flash:gem-k2',
+    'gemini-3.5-flash-lite:gem-k1',
+  ]);
+  assert.equal(resLiteFallback.kind, 'final');
+  if (resLiteFallback.kind === 'final') {
+    assert.equal(resLiteFallback.model, 'gemini-3.5-flash-lite');
+    assert.equal(resLiteFallback.keySlot, 1);
+    assert.equal(resLiteFallback.fallbackUsed, true);
+  }
+
+  // 6. Explicit gemini-3.5-flash-lite selection tries 3.5-flash-lite first and falls back to other Gemini models & Groq
+  const explicitLiteOrder: string[] = [];
+  const resExplicitLite = await handleCopilotTurn(
+    {
+      provider: 'gemini',
+      model: 'gemini-3.5-flash-lite',
+      clientContext: ctx,
+      history: [],
+      userMessage: 'Use 3.5 flash lite with waterfall.',
+      turnSteps: [],
+    },
+    {
+      config: {
+        geminiApiKeys: ['gem-k1', 'gem-k2'],
+        groqApiKeys: ['groq-k1'],
+      },
+      cooldownStore: new Map(),
+      callGemini: async ({ apiKey, model }) => {
+        explicitLiteOrder.push(`${model}:${apiKey}`);
+        throw new Error('429 RESOURCE_EXHAUSTED');
+      },
+      callGroq: async ({ apiKey, model }) => {
+        explicitLiteOrder.push(`${model}:${apiKey}`);
+        return { content: 'Recovered via Groq after explicit 3.5-flash-lite waterfall' };
+      },
+    }
+  );
+  assert.deepEqual(explicitLiteOrder, [
+    'gemini-3.5-flash-lite:gem-k1',
+    'gemini-3.5-flash-lite:gem-k2',
+    'gemini-3.8-flash:gem-k1',
+    'gemini-3.8-flash:gem-k2',
+    'gemini-3.6-flash:gem-k1',
+    'gemini-3.6-flash:gem-k2',
+    'openai/gpt-oss-120b:groq-k1',
+  ]);
+  assert.equal(resExplicitLite.kind, 'final');
+  if (resExplicitLite.kind === 'final') {
+    assert.equal(resExplicitLite.provider, 'groq');
+    assert.equal(resExplicitLite.fallbackUsed, true);
+  }
+
+  // 7. Cross-provider mid-turn continuation (Groq tool call -> Gemini 3.6 Flash fallback) preserves skip_thought_signature_validator
   const crossProviderAttempts: string[] = [];
   let sawThoughtSignatureBypass = false;
   const crossRes = await handleCopilotTurn(
@@ -949,15 +1046,10 @@ test('Waterfall fallback: Gemini Flash priority -> Gemini keys 1..3 -> Groq keys
         sawThoughtSignatureBypass = firstPart?.thoughtSignature === 'skip_thought_signature_validator';
         return { text: 'Completed via Gemini 3.6 Flash after Groq tool call.' };
       },
-      callGroq: async ({ model }) => {
-        crossProviderAttempts.push(`groq:${model}`);
-        throw new Error('429 Rate limit reached on TPM');
-      },
     }
   );
   assert.deepEqual(crossProviderAttempts, [
     'gemini:gemini-3.8-flash',
-    'groq:openai/gpt-oss-120b',
     'gemini:gemini-3.6-flash',
   ]);
   assert.equal(sawThoughtSignatureBypass, true);
@@ -1042,4 +1134,95 @@ test('AI-04 & AI-06: client request timeout aborts cleanly and tool error return
   });
   assert.equal(nextPrompt.ok, true);
   assert.equal(nextPrompt.answer, 'Next prompt succeeded.');
+});
+
+test('Waterfall fallback: Gemini and Groq both return 429 -> OpenRouter answers', async () => {
+  const snap = makeTestSnapshot();
+  const ctx = buildCopilotClientContext(snap);
+
+  const status = getCopilotServerStatus({
+    geminiApiKey: 'gem-k1',
+    groqApiKey: 'groq-k1',
+    openrouterApiKey: 'or-k1',
+  });
+  assert.equal(status.available, true);
+  assert.deepEqual(status.fallbackOrder, ['gemini', 'groq', 'openrouter']);
+
+  const fetchCalls: { url: string; model: string; auth: string | null }[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const body = JSON.parse(String(init?.body ?? '{}')) as { model?: string };
+    const headers = new Headers(init?.headers);
+    fetchCalls.push({
+      url,
+      model: body.model ?? '',
+      auth: headers.get('Authorization'),
+    });
+
+    if (url === 'https://api.groq.com/openai/v1/chat/completions') {
+      return new Response('Too Many Requests', { status: 429 });
+    }
+    if (url === 'https://openrouter.ai/api/v1/chat/completions') {
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                role: 'assistant',
+                content: 'Answered via OpenRouter fallback.',
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  }) as typeof fetch;
+
+  try {
+    const res = await handleCopilotTurn(
+      {
+        provider: 'auto',
+        clientContext: ctx,
+        history: [],
+        userMessage: 'Summarize leads.',
+        turnSteps: [],
+      },
+      {
+        config: {
+          geminiApiKey: 'gem-k1',
+          groqApiKey: 'groq-k1',
+          openrouterApiKey: 'or-k1',
+        },
+        cooldownStore: new Map(),
+        callGemini: async () => {
+          throw new Error('429 RESOURCE_EXHAUSTED');
+        },
+      }
+    );
+
+    assert.deepEqual(fetchCalls, [
+      {
+        url: 'https://api.groq.com/openai/v1/chat/completions',
+        model: 'openai/gpt-oss-120b',
+        auth: 'Bearer groq-k1',
+      },
+      {
+        url: 'https://openrouter.ai/api/v1/chat/completions',
+        model: 'openai/gpt-oss-120b:free',
+        auth: 'Bearer or-k1',
+      },
+    ]);
+    assert.equal(res.kind, 'final');
+    if (res.kind === 'final') {
+      assert.equal(res.provider, 'openrouter');
+      assert.equal(res.model, 'openai/gpt-oss-120b:free');
+      assert.equal(res.fallbackUsed, true);
+      assert.equal(res.answer, 'Answered via OpenRouter fallback.');
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
