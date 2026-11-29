@@ -682,6 +682,20 @@ interface WaterfallCandidate {
   apiKey: string;
   keySlot: number;
   cooldownKey: string;
+  keyCooldownKey: string;
+}
+
+const GEMINI_WATERFALL_MODELS = [
+  'gemini-3.8-flash',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash-lite',
+] as const;
+
+const GROQ_DEFAULT_MODEL = 'openai/gpt-oss-120b';
+
+function clearCandidateCooldown(cooldowns: Map<string, number>, cand: WaterfallCandidate): void {
+  cooldowns.delete(cand.cooldownKey);
+  cooldowns.delete(cand.keyCooldownKey);
 }
 
 function buildWaterfallCandidates(params: {
@@ -693,18 +707,36 @@ function buildWaterfallCandidates(params: {
 }): WaterfallCandidate[] {
   const { requestedProvider, requestedModel, cfg, now, cooldowns } = params;
 
-  const geminiModels = ['gemini-3.8-flash', 'gemini-3.6-flash'];
+  const trimmedReqModel = requestedModel?.trim();
+  const isKnownGemini = (mdl: string | undefined): mdl is string =>
+    Boolean(mdl && (GEMINI_WATERFALL_MODELS as readonly string[]).includes(mdl));
+
   const preferredGeminiModel =
-    requestedModel && geminiModels.includes(requestedModel) ? requestedModel : 'gemini-3.8-flash';
+    requestedProvider === 'gemini' && trimmedReqModel
+      ? trimmedReqModel
+      : requestedProvider !== 'groq' && isKnownGemini(trimmedReqModel)
+        ? trimmedReqModel
+        : isKnownGemini(cfg.defaultModel)
+          ? cfg.defaultModel
+          : GEMINI_WATERFALL_MODELS[0];
+
+  const geminiModelOrder = [
+    preferredGeminiModel,
+    ...GEMINI_WATERFALL_MODELS.filter((m) => m !== preferredGeminiModel),
+  ];
 
   const groqModel =
-    requestedModel && requestedProvider === 'groq' ? requestedModel : 'openai/gpt-oss-120b';
+    (requestedProvider === 'groq' && trimmedReqModel) ||
+    (cfg.defaultProvider === 'groq' && cfg.defaultModel) ||
+    GROQ_DEFAULT_MODEL;
 
-  // Priority order: Gemini Flash first, then Groq (unless caller explicitly chose Groq)
-  const providerOrder: CopilotProviderId[] =
-    requestedProvider === 'groq'
-      ? ['groq', 'gemini']
-      : ['gemini', 'groq'];
+  // Priority order: Gemini Flash waterfall first, then Groq (unless caller or env explicitly chose Groq)
+  const preferGroqFirst =
+    requestedProvider === 'groq' ||
+    (requestedProvider !== 'gemini' && cfg.defaultProvider === 'groq' && cfg.groqKeys.length > 0);
+  const providerOrder: CopilotProviderId[] = preferGroqFirst
+    ? ['groq', 'gemini']
+    : ['gemini', 'groq'];
 
   const allCandidates: WaterfallCandidate[] = [];
 
@@ -717,20 +749,24 @@ function buildWaterfallCandidates(params: {
           model: groqModel,
           apiKey,
           keySlot,
-          cooldownKey: `groq:${keySlot}`,
+          cooldownKey: `groq:${groqModel}:${keySlot}`,
+          keyCooldownKey: `groq:key:${keySlot}`,
         });
       });
     } else {
-      cfg.geminiKeys.forEach((apiKey, idx) => {
-        const keySlot = idx + 1;
-        allCandidates.push({
-          provider: 'gemini',
-          model: preferredGeminiModel,
-          apiKey,
-          keySlot,
-          cooldownKey: `gemini:${keySlot}`,
+      for (const geminiModel of geminiModelOrder) {
+        cfg.geminiKeys.forEach((apiKey, idx) => {
+          const keySlot = idx + 1;
+          allCandidates.push({
+            provider: 'gemini',
+            model: geminiModel,
+            apiKey,
+            keySlot,
+            cooldownKey: `gemini:${geminiModel}:${keySlot}`,
+            keyCooldownKey: `gemini:key:${keySlot}`,
+          });
         });
-      });
+      }
     }
   }
 
@@ -738,7 +774,7 @@ function buildWaterfallCandidates(params: {
   const active: WaterfallCandidate[] = [];
   const cooled: WaterfallCandidate[] = [];
   for (const c of allCandidates) {
-    const until = cooldowns.get(c.cooldownKey) ?? 0;
+    const until = Math.max(cooldowns.get(c.cooldownKey) ?? 0, cooldowns.get(c.keyCooldownKey) ?? 0);
     if (until > now) cooled.push(c);
     else active.push(c);
   }
@@ -920,7 +956,7 @@ export async function handleCopilotTurn(
               };
             }
           }
-          cooldowns.delete(cand.cooldownKey);
+          clearCandidateCooldown(cooldowns, cand);
           return {
             kind: 'tool_calls',
             provider: cand.provider,
@@ -937,11 +973,11 @@ export async function handleCopilotTurn(
 
         const answer = res.text?.trim() ?? '';
         if (!answer) {
-          failureReasons.push(`gemini#${cand.keySlot}: empty response`);
+          failureReasons.push(`gemini:${cand.model}#${cand.keySlot}: empty response`);
           lastCode = 'EMPTY_MODEL_RESPONSE';
           continue;
         }
-        cooldowns.delete(cand.cooldownKey);
+        clearCandidateCooldown(cooldowns, cand);
         return {
           kind: 'final',
           provider: cand.provider,
@@ -998,7 +1034,7 @@ export async function handleCopilotTurn(
           lastCode = 'INVALID_TOOL_ARGUMENTS';
           continue;
         }
-        cooldowns.delete(cand.cooldownKey);
+        clearCandidateCooldown(cooldowns, cand);
         return {
           kind: 'tool_calls',
           provider: cand.provider,
@@ -1020,11 +1056,11 @@ export async function handleCopilotTurn(
 
       const answer = groqRes.content?.trim() ?? '';
       if (!answer) {
-        failureReasons.push(`groq#${cand.keySlot}: empty response`);
+        failureReasons.push(`groq:${cand.model}#${cand.keySlot}: empty response`);
         lastCode = 'EMPTY_MODEL_RESPONSE';
         continue;
       }
-      cooldowns.delete(cand.cooldownKey);
+      clearCandidateCooldown(cooldowns, cand);
       return {
         kind: 'final',
         provider: cand.provider,
@@ -1036,8 +1072,12 @@ export async function handleCopilotTurn(
     } catch (err) {
       const classified = classifyProviderError(err);
       lastCode = classified.code;
-      cooldowns.set(cand.cooldownKey, nowFn() + classified.cooldownMs);
-      failureReasons.push(`${cand.provider}#${cand.keySlot} (${classified.code})`);
+      const cooldownUntil = nowFn() + classified.cooldownMs;
+      cooldowns.set(cand.cooldownKey, cooldownUntil);
+      if (classified.code === 'AUTH_ERROR') {
+        cooldowns.set(cand.keyCooldownKey, cooldownUntil);
+      }
+      failureReasons.push(`${cand.provider}:${cand.model}#${cand.keySlot} (${classified.code})`);
     }
   }
 

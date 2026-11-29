@@ -34,6 +34,13 @@ export const FREE_TIER_MODEL_CATALOG: CopilotModelOption[] = [
     freeTierNotes: 'Gemini Developer API free tier · general analytical/tool use',
   },
   {
+    id: 'gemini-3.5-flash-lite',
+    provider: 'gemini',
+    label: 'Gemini 3.5 Flash-Lite (Free Tier)',
+    contextTokens: 1_000_000,
+    freeTierNotes: 'Gemini Developer API free tier · fast low-latency tool calling',
+  },
+  {
     id: 'openai/gpt-oss-120b',
     provider: 'groq',
     label: 'GPT-OSS 120B via Groq (Free Tier)',

@@ -79,7 +79,7 @@ Growth planning, constrained marketing budget optimisation, operational funnel m
   - Supports composable multi-filter queries across all 9 operational workbook sheets, read-only what-if simulations & scenario comparisons, and explicit unsupported-field/aggregate-only disclosures.
   - Task proposals (`propose_task`) render as editable, project-scoped review cards requiring explicit user confirmation with idempotent persistence into Execution Tracker (`T-XX`).
 - **Server-Side Free-Tier GenAI Endpoint (`src/server/copilotEndpoint.ts` + `server.ts` + `vite.config.ts`)**:
-  - Keeps `GROQ_API_KEY_1..N` and `GEMINI_API_KEY_1..N` strictly server-side (loaded from `.env` / parent `.env`, never bundled to the client) and configures free-tier models only with automatic **Groq → Gemini waterfall fallback** (`openai/gpt-oss-120b` across Groq keys first, then `gemini-3.8-flash` / `gemini-3.6-flash` across Gemini keys with cooldown tracking).
+  - Keeps `GROQ_API_KEY_1..N` and `GEMINI_API_KEY_1..N` strictly server-side (loaded from `.env` / parent `.env`, never bundled to the client) and configures free-tier models only with automatic **Gemini → Groq waterfall fallback** (`gemini-3.8-flash` → `gemini-3.6-flash` → `gemini-3.5-flash-lite` across Gemini keys first, then `openai/gpt-oss-120b` across Groq keys with per-model cooldown tracking).
 
 ## Reconciliation Against Original Reference (Update 02 §8.2)
 
