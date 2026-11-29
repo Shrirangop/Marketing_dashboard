@@ -29,7 +29,6 @@ import type {
   NormalizedWorkbookDataset,
   RateMetric,
 } from '../types/dataFoundation';
-import { HISTORICAL_SYNTHETIC_FIDELITY_LABEL } from '../data/originalWorkbookFixture';
 import { formatINR, formatNumber, formatSignedNumber } from '../utils/calculations';
 import {
   computeHistoricalInsights,
@@ -156,10 +155,10 @@ export function HistoricalOverviewPanel({
     ];
   }, [dataset.isProtectedOriginal, analysis.historyStart, analysis.eventStartDate, analysis.historyEnd]);
 
-  const isSyntheticFixture = analysis.provenance === 'supplied_historical_synthetic';
-  const provenanceLabel = isSyntheticFixture
-    ? HISTORICAL_SYNTHETIC_FIDELITY_LABEL
-    : 'Imported Historical Workbook';
+  const provenanceLabel =
+    analysis.provenance === 'supplied_historical_synthetic'
+      ? 'Supplied Historical Reference'
+      : 'Imported Historical Workbook';
 
   const stageLabel =
     analysis.eventStage === 'pre_event'
@@ -182,13 +181,7 @@ export function HistoricalOverviewPanel({
               <h2 className="font-display text-xl font-bold tracking-tight text-slate-900">
                 {analysis.eventName} — Historical Analytics
               </h2>
-              <span
-                className={`px-2 py-0.5 text-[11px] font-medium rounded border ${
-                  isSyntheticFixture
-                    ? 'bg-amber-50 text-[#B45309] border-amber-200'
-                    : 'bg-emerald-50 text-[#15803D] border-emerald-200'
-                }`}
-              >
+              <span className="px-2 py-0.5 text-[11px] font-medium rounded bg-emerald-50 text-[#15803D] border border-emerald-200">
                 {provenanceLabel} (Read-only)
               </span>
               <span

@@ -16,7 +16,6 @@ import type {
   NormalizedWorkbookDataset,
   StagedWorkbookImport,
 } from '../types/dataFoundation';
-import { HISTORICAL_SYNTHETIC_FIDELITY_LABEL } from '../data/originalWorkbookFixture';
 import { formatINR, formatNumber } from '../utils/calculations';
 import { extractLocalDateInTimeZone, parseAndValidateWorkbook } from '../utils/workbookParser';
 
@@ -54,9 +53,6 @@ export function DataManagerModal({
   if (!open) return null;
 
   const activeDataset = datasets.find((d) => d.datasetId === activeDatasetId) ?? datasets[0];
-  const hasSyntheticHistorical = datasets.some(
-    (d) => d.provenance === 'supplied_historical_synthetic'
-  );
   const tz = activeDataset?.event.timezone || 'Asia/Kolkata';
   const minDate = activeDataset
     ? extractLocalDateInTimeZone(activeDataset.event.history_start, tz)
@@ -128,9 +124,7 @@ export function DataManagerModal({
                 Data Manager &amp; Workbook Import
               </h2>
               <p className="text-xs text-slate-500">
-                {hasSyntheticHistorical
-                  ? `${HISTORICAL_SYNTHETIC_FIDELITY_LABEL} · Project switching & same-schema .xlsx staging`
-                  : 'Protected historical reference, project switching, and same-schema .xlsx staging'}
+                Protected historical reference, project switching, and same-schema .xlsx staging
               </p>
             </div>
           </div>
@@ -178,26 +172,17 @@ export function DataManagerModal({
                       </span>
                       <span
                         className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 ${
-                          ds.provenance === 'supplied_historical_synthetic'
-                            ? 'bg-amber-50 text-[#B45309] border border-amber-200'
-                            : ds.isProtectedOriginal
+                          ds.isProtectedOriginal
                             ? 'bg-emerald-50 text-[#15803D] border border-emerald-200'
                             : 'bg-blue-50 text-[#1D4ED8] border border-blue-200'
                         }`}
                       >
                         {ds.isProtectedOriginal && <Lock className="w-2.5 h-2.5" />}
-                        {ds.provenance === 'supplied_historical_synthetic'
-                          ? 'Reconstructed (Synthetic)'
-                          : ds.isProtectedOriginal
-                          ? 'Protected Original'
-                          : 'Imported'}
+                        {ds.isProtectedOriginal ? 'Protected Original' : 'Imported'}
                       </span>
                     </div>
-                    <div className="mt-1 text-[11px] text-slate-500">
-                      {ds.provenance === 'supplied_historical_synthetic'
-                        ? HISTORICAL_SYNTHETIC_FIDELITY_LABEL
-                        : ds.sourceLabel}{' '}
-                      · {ds.campaigns.length} campaigns · {ds.event.timezone}
+                    <div className="mt-1 text-[11px] text-slate-500 truncate">
+                      {ds.sourceLabel} · {ds.campaigns.length} campaigns · {ds.event.timezone}
                     </div>
                   </button>
                 );
@@ -214,15 +199,9 @@ export function DataManagerModal({
                   <Calendar className="w-3.5 h-3.5 text-slate-500" />
                   Historical As-Of Snapshot
                 </span>
-                <span
-                  className={`text-[10px] font-medium px-1.5 py-0.5 rounded border ${
-                    historicalMetrics.provenance === 'supplied_historical_synthetic'
-                      ? 'bg-amber-50 text-[#B45309] border-amber-200'
-                      : 'bg-emerald-50 text-[#15803D] border-emerald-200'
-                  }`}
-                >
+                <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-emerald-50 text-[#15803D] border border-emerald-200">
                   {historicalMetrics.provenance === 'supplied_historical_synthetic'
-                    ? HISTORICAL_SYNTHETIC_FIDELITY_LABEL
+                    ? 'Supplied Historical Reference'
                     : 'Imported Historical'}
                 </span>
               </div>
@@ -483,10 +462,7 @@ export function DataManagerModal({
             )}
 
             <p className="text-[11px] text-slate-400">
-              Storage note: Imported workbooks and project states are persisted locally in browser IndexedDB (with localStorage fallback). Clearing browser site data removes imported workbooks;{' '}
-              {hasSyntheticHistorical
-                ? 'the built-in synthetic historical fixture is always retained.'
-                : 'the protected original dataset is always retained.'}
+              Storage note: Imported workbooks and project states are persisted locally in browser IndexedDB (with localStorage fallback). Clearing browser site data removes imported workbooks; the protected original dataset is always retained.
             </p>
           </section>
         </div>
