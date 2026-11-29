@@ -24,12 +24,14 @@ export interface CopilotEndpointDeps {
   config?: CopilotServerConfig;
   nowMs?: () => number;
   cooldownStore?: Map<string, number>;
+  requestTimeoutMs?: number;
   callGemini?: (params: {
     apiKey: string;
     model: string;
     systemInstruction: string;
     contents: Content[];
     functionDeclarations: FunctionDeclaration[];
+    signal?: AbortSignal;
   }) => Promise<{
     text?: string;
     functionCalls?: { id?: string; name?: string; args?: Record<string, unknown> }[];
@@ -40,6 +42,7 @@ export interface CopilotEndpointDeps {
     model: string;
     messages: Record<string, unknown>[];
     tools: Record<string, unknown>[];
+    signal?: AbortSignal;
   }) => Promise<{
     content?: string | null;
     toolCalls?: { id: string; name: string; argumentsJson: string }[];
@@ -49,6 +52,7 @@ export interface CopilotEndpointDeps {
 
 const MAX_HISTORY_MESSAGES = 16;
 const MAX_TURN_STEPS = 8;
+const PROVIDER_TIMEOUT_MS = 25_000;
 const QUOTA_COOLDOWN_MS = 60_000; // 60s cooldown on 429/rate-limit
 const AUTH_COOLDOWN_MS = 300_000; // 5m cooldown on 401/403 auth errors
 
@@ -407,17 +411,12 @@ export function getCopilotServerStatus(overrideConfig?: CopilotServerConfig): Co
     m.provider === 'groq' ? hasGroq : hasGemini
   );
 
-  // Priority: Groq first, then Gemini (unless COPILOT_PROVIDER explicitly selects gemini)
+  // Priority: Gemini Flash first, then Groq (unless COPILOT_PROVIDER explicitly selects groq)
   let defaultProvider: CopilotProviderId | null = null;
   let defaultModel: string | null = null;
   const fallbackOrder: CopilotProviderId[] = [];
 
-  if (cfg.defaultProvider === 'gemini' && hasGemini) {
-    defaultProvider = 'gemini';
-    defaultModel = cfg.defaultModel || 'gemini-3.8-flash';
-    fallbackOrder.push('gemini');
-    if (hasGroq) fallbackOrder.push('groq');
-  } else if (hasGroq) {
+  if (cfg.defaultProvider === 'groq' && hasGroq) {
     defaultProvider = 'groq';
     defaultModel = cfg.defaultModel || 'openai/gpt-oss-120b';
     fallbackOrder.push('groq');
@@ -426,15 +425,20 @@ export function getCopilotServerStatus(overrideConfig?: CopilotServerConfig): Co
     defaultProvider = 'gemini';
     defaultModel = cfg.defaultModel || 'gemini-3.8-flash';
     fallbackOrder.push('gemini');
+    if (hasGroq) fallbackOrder.push('groq');
+  } else if (hasGroq) {
+    defaultProvider = 'groq';
+    defaultModel = cfg.defaultModel || 'openai/gpt-oss-120b';
+    fallbackOrder.push('groq');
   }
 
   const available = Boolean(defaultProvider && defaultModel);
 
   const summaryParts: string[] = [];
-  if (hasGroq) summaryParts.push(`Groq (${cfg.groqKeys.length} key${cfg.groqKeys.length > 1 ? 's' : ''})`);
   if (hasGemini) {
     summaryParts.push(`Gemini (${cfg.geminiKeys.length} key${cfg.geminiKeys.length > 1 ? 's' : ''})`);
   }
+  if (hasGroq) summaryParts.push(`Groq (${cfg.groqKeys.length} key${cfg.groqKeys.length > 1 ? 's' : ''})`);
 
   return {
     available,
@@ -542,7 +546,33 @@ function classifyProviderError(err: unknown): {
   ) {
     return { code: 'AUTH_ERROR', cooldownMs: AUTH_COOLDOWN_MS, message: msg };
   }
+  if (
+    lower.includes('timed out') ||
+    lower.includes('timeout') ||
+    lower.includes('abort')
+  ) {
+    return { code: 'PROVIDER_TIMEOUT', cooldownMs: 15_000, message: msg };
+  }
   return { code: 'PROVIDER_ERROR', cooldownMs: 15_000, message: msg };
+}
+
+async function withProviderTimeout<T>(
+  timeoutMs: number,
+  fn: (signal: AbortSignal) => Promise<T>
+): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error(`Provider request timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([fn(controller.signal), timeoutPromise]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 function buildGeminiContents(
@@ -670,11 +700,11 @@ function buildWaterfallCandidates(params: {
   const groqModel =
     requestedModel && requestedProvider === 'groq' ? requestedModel : 'openai/gpt-oss-120b';
 
-  // Priority order: Groq first, then Gemini (unless caller explicitly chose Gemini)
+  // Priority order: Gemini Flash first, then Groq (unless caller explicitly chose Groq)
   const providerOrder: CopilotProviderId[] =
-    requestedProvider === 'gemini'
-      ? ['gemini', 'groq']
-      : ['groq', 'gemini'];
+    requestedProvider === 'groq'
+      ? ['groq', 'gemini']
+      : ['gemini', 'groq'];
 
   const allCandidates: WaterfallCandidate[] = [];
 
@@ -783,9 +813,11 @@ export async function handleCopilotTurn(
     .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
     .slice(-MAX_HISTORY_MESSAGES);
 
+  const timeoutMs = deps.requestTimeoutMs ?? PROVIDER_TIMEOUT_MS;
+
   const geminiCaller =
     deps.callGemini ??
-    (async ({ apiKey, model: mdl, systemInstruction: sys, contents: cnts, functionDeclarations }) => {
+    (async ({ apiKey, model: mdl, systemInstruction: sys, contents: cnts, functionDeclarations, signal }) => {
       const ai = new GoogleGenAI({ apiKey });
       const response = await ai.models.generateContent({
         model: mdl,
@@ -794,6 +826,7 @@ export async function handleCopilotTurn(
           systemInstruction: sys,
           temperature: 0.2,
           tools: [{ functionDeclarations }],
+          abortSignal: signal,
         },
       });
       return {
@@ -805,13 +838,14 @@ export async function handleCopilotTurn(
 
   const groqCaller =
     deps.callGroq ??
-    (async ({ apiKey, model: mdl, messages: msgs, tools }) => {
+    (async ({ apiKey, model: mdl, messages: msgs, tools, signal }) => {
       const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${apiKey}`,
         },
+        signal,
         body: JSON.stringify({
           model: mdl,
           messages: msgs,
@@ -856,13 +890,16 @@ export async function handleCopilotTurn(
     try {
       if (cand.provider === 'gemini') {
         const contents = buildGeminiContents(trimmedHistory, req.userMessage, turnSteps);
-        const res = await geminiCaller({
-          apiKey: cand.apiKey,
-          model: cand.model,
-          systemInstruction,
-          contents,
-          functionDeclarations: FUNCTION_DECLARATIONS,
-        });
+        const res = await withProviderTimeout(timeoutMs, (signal) =>
+          geminiCaller({
+            apiKey: cand.apiKey,
+            model: cand.model,
+            systemInstruction,
+            contents,
+            functionDeclarations: FUNCTION_DECLARATIONS,
+            signal,
+          })
+        );
 
         const calls = (res.functionCalls ?? [])
           .filter((fc) => fc && typeof fc.name === 'string')
@@ -922,12 +959,15 @@ export async function handleCopilotTurn(
         req.userMessage,
         turnSteps
       );
-      const groqRes = await groqCaller({
-        apiKey: cand.apiKey,
-        model: cand.model,
-        messages,
-        tools: buildGroqTools(),
-      });
+      const groqRes = await withProviderTimeout(timeoutMs, (signal) =>
+        groqCaller({
+          apiKey: cand.apiKey,
+          model: cand.model,
+          messages,
+          tools: buildGroqTools(),
+          signal,
+        })
+      );
 
       if (groqRes.toolCalls && groqRes.toolCalls.length > 0) {
         const parsedCalls: { id: string; name: string; args: Record<string, unknown> }[] = [];
@@ -1004,9 +1044,7 @@ export async function handleCopilotTurn(
   return {
     kind: 'error',
     code: lastCode === 'QUOTA_EXHAUSTED' ? 'ALL_KEYS_EXHAUSTED' : lastCode,
-    message: `All configured free-tier API keys in the waterfall failed or reached quota (${failureReasons.join(
-      ', '
-    )}). No paid fallback was used. Wait briefly and retry; dashboard, simulator, experiments, and tracker remain unaffected.`,
+    message: 'AI providers are busy, please retry in a moment.',
     retryable: true,
   };
 }

@@ -591,19 +591,57 @@ export function CopilotPanel({
     setIsSending(true);
     setProgressLabel('Connecting to Growth Analyst Copilot...');
 
-    const res = await runCopilotQuestion({
-      userMessage: trimmed,
-      history: historyForRequest,
-      getSnapshot,
-      provider: activeProviderAndModel.provider,
-      model: activeProviderAndModel.model,
-      onStepProgress: setProgressLabel,
-    });
+    try {
+      const res = await runCopilotQuestion({
+        userMessage: trimmed,
+        history: historyForRequest,
+        getSnapshot,
+        provider: activeProviderAndModel.provider,
+        model: activeProviderAndModel.model,
+        onStepProgress: setProgressLabel,
+      });
 
-    setIsSending(false);
-    setProgressLabel('');
+      if (!res.ok) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `err-${Date.now()}`,
+            role: 'assistant',
+            content: '',
+            createdAt: new Date().toISOString(),
+            datasetId: activeDatasetId,
+            datasetName: activeDatasetName,
+            toolTraces: res.toolTraces,
+            sources: res.sources,
+            error: res.error ?? {
+              code: 'UNKNOWN_ERROR',
+              message: 'Copilot failed to complete the request.',
+              retryable: true,
+            },
+          },
+        ]);
+        return;
+      }
 
-    if (!res.ok) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `asst-${Date.now()}`,
+          role: 'assistant',
+          content: res.answer ?? '',
+          createdAt: new Date().toISOString(),
+          datasetId: activeDatasetId,
+          datasetName: activeDatasetName,
+          provider: res.provider,
+          model: res.model,
+          keySlot: res.keySlot,
+          fallbackUsed: res.fallbackUsed,
+          toolTraces: res.toolTraces,
+          sources: res.sources,
+          taskDrafts: res.taskDrafts,
+        },
+      ]);
+    } catch (err) {
       setMessages((prev) => [
         ...prev,
         {
@@ -613,36 +651,20 @@ export function CopilotPanel({
           createdAt: new Date().toISOString(),
           datasetId: activeDatasetId,
           datasetName: activeDatasetName,
-          toolTraces: res.toolTraces,
-          sources: res.sources,
-          error: res.error ?? {
-            code: 'UNKNOWN_ERROR',
-            message: 'Copilot failed to complete the request.',
+          error: {
+            code: 'UNEXPECTED_COPILOT_ERROR',
+            message:
+              err instanceof Error
+                ? `Copilot hit an unexpected error (${err.message}). Please retry.`
+                : 'Copilot hit an unexpected error. Please retry.',
             retryable: true,
           },
         },
       ]);
-      return;
+    } finally {
+      setIsSending(false);
+      setProgressLabel('');
     }
-
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: `asst-${Date.now()}`,
-        role: 'assistant',
-        content: res.answer ?? '',
-        createdAt: new Date().toISOString(),
-        datasetId: activeDatasetId,
-        datasetName: activeDatasetName,
-        provider: res.provider,
-        model: res.model,
-        keySlot: res.keySlot,
-        fallbackUsed: res.fallbackUsed,
-        toolTraces: res.toolTraces,
-        sources: res.sources,
-        taskDrafts: res.taskDrafts,
-      },
-    ]);
   };
 
   const handleRetryFailed = (errMsgIndex: number) => {
@@ -808,8 +830,8 @@ export function CopilotPanel({
                 className="px-2 py-0.5 text-[11px] bg-white border border-slate-200 rounded text-slate-700 focus:outline-2 focus:outline-[#1D4ED8]"
               >
                 <option value="auto">
-                  Auto Waterfall (Groq {serverStatus.keyCounts?.groq ?? 0} → Gemini{' '}
-                  {serverStatus.keyCounts?.gemini ?? 0})
+                  Auto Waterfall (Gemini {serverStatus.keyCounts?.gemini ?? 0} → Groq{' '}
+                  {serverStatus.keyCounts?.groq ?? 0})
                 </option>
                 {serverStatus.models.map((m) => (
                   <option key={`${m.provider}::${m.id}`} value={`${m.provider}::${m.id}`}>

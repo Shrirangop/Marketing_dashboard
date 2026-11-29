@@ -17,6 +17,31 @@ import {
 } from './copilotTools';
 
 const MAX_TOOL_ROUNDS = 8;
+const CLIENT_TURN_TIMEOUT_MS = 45_000;
+
+async function fetchWithTimeout(
+  fetcher: typeof fetch,
+  url: string,
+  init: RequestInit,
+  timeoutMs: number
+): Promise<Response> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error(`CLIENT_TIMEOUT:${timeoutMs}`));
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([
+      fetcher(url, { ...init, signal: controller.signal }),
+      timeoutPromise,
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
 
 export async function fetchCopilotStatus(
   fetcher: typeof fetch = fetch
@@ -75,13 +100,36 @@ export async function runCopilotQuestion(params: {
   provider?: CopilotProviderId | 'auto';
   model?: string;
   fetcher?: typeof fetch;
+  requestTimeoutMs?: number;
+  toolExecutor?: typeof executeCopilotTool;
   onStepProgress?: (statusLabel: string) => void;
 }): Promise<RunCopilotQuestionResult> {
   const fetcher = params.fetcher ?? fetch;
-  // Capture consistent snapshot at query start so state changes after prior answers are fetched fresh
-  // without mixing revisions mid-query.
-  const snapshot = params.getSnapshot();
-  const clientContext = buildCopilotClientContext(snapshot);
+  const timeoutMs = params.requestTimeoutMs ?? CLIENT_TURN_TIMEOUT_MS;
+  const runTool = params.toolExecutor ?? executeCopilotTool;
+
+  let snapshot: CopilotWorkspaceSnapshot;
+  let clientContext: ReturnType<typeof buildCopilotClientContext>;
+  try {
+    // Capture consistent snapshot at query start so state changes after prior answers are fetched fresh
+    // without mixing revisions mid-query.
+    snapshot = params.getSnapshot();
+    clientContext = buildCopilotClientContext(snapshot);
+  } catch (err) {
+    return {
+      ok: false,
+      toolTraces: [],
+      sources: [],
+      taskDrafts: [],
+      error: {
+        code: 'CONTEXT_ERROR',
+        message: `Unable to capture workspace context (${
+          err instanceof Error ? err.message : String(err)
+        }). Please retry.`,
+        retryable: true,
+      },
+    };
+  }
   const cleanHistory = params.history
     .filter((m) => m.role === 'user' || m.role === 'assistant')
     .filter((m) => m.content.trim().length > 0)
@@ -110,18 +158,23 @@ export async function runCopilotQuestion(params: {
 
     let responseData: CopilotTurnResponse;
     try {
-      const resp = await fetcher('/api/copilot/turn', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
+      const resp = await fetchWithTimeout(
+        fetcher,
+        '/api/copilot/turn',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        },
+        timeoutMs
+      );
       if (!resp.ok) {
         const text = await resp.text().catch(() => resp.statusText);
         return {
           ok: false,
           toolTraces,
           sources: Array.from(sourceSet),
-          taskDrafts,
+          taskDrafts: [],
           error: {
             code: `HTTP_${resp.status}`,
             message: `Copilot service returned HTTP ${resp.status}: ${text || 'Request failed'}.`,
@@ -131,16 +184,18 @@ export async function runCopilotQuestion(params: {
       }
       responseData = (await resp.json()) as CopilotTurnResponse;
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const isTimeout = msg.startsWith('CLIENT_TIMEOUT:') || (err instanceof Error && err.name === 'AbortError');
       return {
         ok: false,
         toolTraces,
         sources: Array.from(sourceSet),
-        taskDrafts,
+        taskDrafts: [],
         error: {
-          code: 'NETWORK_ERROR',
-          message: `Network error calling Copilot service (${
-            err instanceof Error ? err.message : String(err)
-          }).`,
+          code: isTimeout ? 'REQUEST_TIMEOUT' : 'NETWORK_ERROR',
+          message: isTimeout
+            ? `Copilot request timed out after ${Math.round(timeoutMs / 1000)} seconds. Please retry.`
+            : `Network error calling Copilot service (${msg}).`,
           retryable: true,
         },
       };
@@ -151,7 +206,7 @@ export async function runCopilotQuestion(params: {
         ok: false,
         toolTraces,
         sources: Array.from(sourceSet),
-        taskDrafts,
+        taskDrafts: [],
         error: {
           code: responseData.code,
           message: responseData.message,
@@ -182,24 +237,40 @@ export async function runCopilotQuestion(params: {
       );
       const results: { id: string; name: string; response: Record<string, unknown> }[] = [];
 
-      for (const call of responseData.calls) {
-        const exec = executeCopilotTool(call.name, call.args, snapshot);
-        const trace = buildToolTrace(
-          call.id,
-          call.name as CopilotToolName,
-          call.args,
-          exec
-        );
-        toolTraces.push(trace);
-        for (const s of exec.sources) sourceSet.add(s);
-        if (exec.taskDraft) {
-          taskDrafts.push(exec.taskDraft);
+      try {
+        for (const call of responseData.calls) {
+          const exec = runTool(call.name, call.args, snapshot);
+          const trace = buildToolTrace(
+            call.id,
+            call.name as CopilotToolName,
+            call.args,
+            exec
+          );
+          toolTraces.push(trace);
+          for (const s of exec.sources) sourceSet.add(s);
+          if (exec.taskDraft) {
+            taskDrafts.push(exec.taskDraft);
+          }
+          results.push({
+            id: call.id,
+            name: call.name,
+            response: exec.data,
+          });
         }
-        results.push({
-          id: call.id,
-          name: call.name,
-          response: exec.data,
-        });
+      } catch (err) {
+        return {
+          ok: false,
+          toolTraces,
+          sources: Array.from(sourceSet),
+          taskDrafts: [],
+          error: {
+            code: 'TOOL_EXECUTION_ERROR',
+            message: `Analytical tool failed (${
+              err instanceof Error ? err.message : String(err)
+            }). No changes were committed; please retry.`,
+            retryable: true,
+          },
+        };
       }
 
       turnSteps.push({
@@ -215,7 +286,7 @@ export async function runCopilotQuestion(params: {
       ok: false,
       toolTraces,
       sources: Array.from(sourceSet),
-      taskDrafts,
+      taskDrafts: [],
       error: {
         code: 'INVALID_RESPONSE',
         message: 'Copilot server returned an unrecognised response payload.',
@@ -228,7 +299,7 @@ export async function runCopilotQuestion(params: {
     ok: false,
     toolTraces,
     sources: Array.from(sourceSet),
-    taskDrafts,
+    taskDrafts: [],
     error: {
       code: 'MAX_ROUNDS_EXCEEDED',
       message: 'Copilot exceeded maximum analytical tool rounds without a final response. Please retry with a more specific question.',
