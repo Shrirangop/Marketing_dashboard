@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -19,7 +19,6 @@ import {
 } from 'lucide-react';
 import type {
   CopilotChatMessage,
-  CopilotProviderId,
   CopilotServerStatus,
   CopilotTaskDraft,
 } from '../types/copilot';
@@ -487,7 +486,6 @@ export function CopilotPanel({
   onNavigate,
 }: CopilotPanelProps) {
   const [serverStatus, setServerStatus] = useState<CopilotServerStatus | null>(null);
-  const [selectedModelKey, setSelectedModelKey] = useState<string>('auto');
   const [messages, setMessages] = useState<CopilotChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
   const [isSending, setIsSending] = useState(false);
@@ -552,23 +550,6 @@ export function CopilotPanel({
     }
   }, [activeDatasetId, activeDatasetName]);
 
-  const activeProviderAndModel = useMemo<{
-    provider?: CopilotProviderId | 'auto';
-    model?: string;
-  }>(() => {
-    if (selectedModelKey === 'auto' || !selectedModelKey.includes('::')) {
-      return {
-        provider: 'auto',
-        model: undefined,
-      };
-    }
-    const [prov, mdl] = selectedModelKey.split('::');
-    return {
-      provider: prov as CopilotProviderId,
-      model: mdl,
-    };
-  }, [selectedModelKey]);
-
   const handleSendPrompt = async (promptText: string) => {
     const trimmed = promptText.trim();
     if (!trimmed || isSending) return;
@@ -602,8 +583,8 @@ export function CopilotPanel({
         userMessage: trimmed,
         history: historyForRequest,
         getSnapshot,
-        provider: activeProviderAndModel.provider,
-        model: activeProviderAndModel.model,
+        provider: 'auto',
+        model: undefined,
         onStepProgress: setProgressLabel,
       });
 
@@ -828,24 +809,6 @@ export function CopilotPanel({
             <span>
               Historical actuals, active observations, and planning forecasts are clearly separated.
             </span>
-            {serverStatus && serverStatus.models.length > 0 && (
-              <select
-                aria-label="Free-tier AI model"
-                value={selectedModelKey}
-                onChange={(e) => setSelectedModelKey(e.target.value)}
-                className="px-2 py-0.5 text-[11px] bg-white border border-slate-200 rounded text-slate-700 focus:outline-2 focus:outline-[#1D4ED8]"
-              >
-                <option value="auto">
-                  Auto Waterfall (Gemini {serverStatus.keyCounts?.gemini ?? 0} → Groq{' '}
-                  {serverStatus.keyCounts?.groq ?? 0})
-                </option>
-                {serverStatus.models.map((m) => (
-                  <option key={`${m.provider}::${m.id}`} value={`${m.provider}::${m.id}`}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-            )}
           </div>
         </div>
 
