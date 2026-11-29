@@ -304,7 +304,7 @@ export function OverviewView({
         {/* KPI 2: Budget Used */}
         <div className="bg-white border border-slate-200 rounded-md p-4 flex flex-col justify-between">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-slate-500 truncate">
+            <span className="text-xs font-medium text-slate-500">
               {isPlan ? 'Planning Budget' : `Net Spend (${historicalMetrics?.asOfDate ?? 'Hist'})`}
             </span>
             <span className="font-mono-num text-[11px] text-slate-500 whitespace-nowrap shrink-0">
@@ -367,7 +367,7 @@ export function OverviewView({
         {/* KPI 3: Blended CPA */}
         <div className="bg-white border border-slate-200 rounded-md p-4 flex flex-col justify-between">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-slate-500 truncate">Total-Budget CPA</span>
+            <span className="text-xs font-medium text-slate-500">Total-Budget CPA</span>
             <span className="font-mono-num text-[11px] text-slate-500 whitespace-nowrap shrink-0">
               Target ≤ ₹115
             </span>
@@ -406,7 +406,7 @@ export function OverviewView({
         {/* KPI 4: Funnel Conversion Rate */}
         <div className="bg-white border border-slate-200 rounded-md p-4 flex flex-col justify-between">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-slate-500 truncate">
+            <span className="text-xs font-medium text-slate-500">
               Campaign Funnel
             </span>
             <span className="text-[11px] text-slate-500 whitespace-nowrap shrink-0">
