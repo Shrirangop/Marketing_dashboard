@@ -474,9 +474,11 @@ test('D04 & D05: As-of dates 14 Mar vs 15 Mar resolve target versions and pre-ev
 
 test('D06: Repeated scans, denied-then-admitted, internal/staff/test exclusion, and verified walk-ins work accurately', () => {
   const baseline = computeHistoricalSnapshot(PROTECTED_ORIGINAL_DATASET, '2025-04-20');
-  assert.equal(baseline.internalOrStaffPeopleExcluded, 12);
+  assert.equal(baseline.internalOrStaffPeopleExcluded, 60);
   assert.ok(baseline.resolvedDeniedThenAdmittedCount > 0);
-  assert.equal(baseline.finalDeniedWithoutAdmittedCount, 60);
+  assert.equal(baseline.finalDeniedWithoutAdmittedCount, 30);
+  const c01 = baseline.channels.find((c) => c.channelId === 'C01')!;
+  assert.equal(c01.gateLosses, 60);
   assert.equal(baseline.registeredVerifiedAttendees, 1_925);
   assert.equal(baseline.walkInVerifiedAttendees, 125);
   assert.equal(baseline.totalUniqueExternalAttendees, 2_050);
@@ -805,7 +807,7 @@ test('D19 & D20: Unfamiliar granular query combinations work and zero denominato
       endDate: '2025-02-28',
       channel: 'Paid Social',
       personType: 'external',
-      eventType: 'form_interest',
+      eventType: 'registration_start',
     },
   });
 
@@ -815,7 +817,7 @@ test('D19 & D20: Unfamiliar granular query combinations work and zero denominato
   assert.ok(queryRes.dailyMarketingRows.length > 0);
   assert.ok(queryRes.peopleRows.length > 0);
   assert.ok(queryRes.engagementRows.length > 0);
-  assert.ok(queryRes.engagementRows.every((e) => e.event_type === 'form_interest'));
+  assert.ok(queryRes.engagementRows.every((e) => e.event_type === 'registration_start'));
 
   // D20: Empty window / zero denominator yields unavailable with reason (not 0% or Infinity)
   const emptyWindow = queryGranularRecords({

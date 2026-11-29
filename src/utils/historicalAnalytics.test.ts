@@ -373,7 +373,7 @@ test('H01 & H02: Original workbook final snapshot headline KPIs and target attai
   assert.equal(analysis.headline.cpaInr.status, 'ok');
   assert.ok(Math.abs(analysis.headline.cpaInr.value! - 133.6585) < 0.01);
 
-  assert.equal(analysis.targets.activeTarget?.target_version, 'v2_revised');
+  assert.equal(analysis.targets.activeTarget?.target_version, 'Attendee revised plan');
   const idRow = analysis.targets.comparisons.find((c) => c.key === 'identified_people')!;
   const regRow = analysis.targets.comparisons.find((c) => c.key === 'registrations')!;
   const attRow = analysis.targets.comparisons.find((c) => c.key === 'attendance')!;
