@@ -689,25 +689,26 @@ test('AI22–AI24: Server endpoint security, no PII in context, Gemini & Groq se
   if (quotaErr.kind === 'error') {
     assert.equal(quotaErr.code, 'ALL_KEYS_EXHAUSTED');
     assert.equal(quotaErr.retryable, true);
-    assert.match(quotaErr.message, /No paid fallback/i);
+    assert.match(quotaErr.message, /AI providers are busy, please retry in a moment/i);
   }
 });
 
-test('Waterfall fallback: Groq priority -> Groq keys 1..2 -> Gemini keys 1..3, cross-provider mid-turn continuation, and cooldown skipping', async () => {
+test('Waterfall fallback: Gemini Flash priority -> Gemini keys 1..3 -> Groq keys 1..2, timeout fallback, mid-turn continuation, and cooldown skipping', async () => {
   const snap = makeTestSnapshot();
   const ctx = buildCopilotClientContext(snap);
 
-  // Status prioritizes Groq (2 keys) then Gemini (3 keys)
+  // Status prioritizes Gemini Flash (3 keys) then Groq (2 keys)
   const wfStatus = getCopilotServerStatus({
     groqApiKeys: ['groq-k1', 'groq-k2'],
     geminiApiKeys: ['gem-k1', 'gem-k2', 'gem-k3'],
   });
   assert.equal(wfStatus.available, true);
-  assert.equal(wfStatus.defaultProvider, 'groq');
-  assert.deepEqual(wfStatus.fallbackOrder, ['groq', 'gemini']);
+  assert.equal(wfStatus.defaultProvider, 'gemini');
+  assert.equal(wfStatus.defaultModel, 'gemini-3.8-flash');
+  assert.deepEqual(wfStatus.fallbackOrder, ['gemini', 'groq']);
   assert.deepEqual(wfStatus.keyCounts, { groq: 2, gemini: 3 });
 
-  // 1. Groq #1 exhausts -> Groq #2 succeeds
+  // 1. Gemini #1 exhausts -> Gemini #2 succeeds
   const triedKeys1: string[] = [];
   const cooldowns = new Map<string, number>();
   let now = 1_000_000;
@@ -726,24 +727,24 @@ test('Waterfall fallback: Groq priority -> Groq keys 1..2 -> Gemini keys 1..3, c
       },
       nowMs: () => now,
       cooldownStore: cooldowns,
-      callGroq: async ({ apiKey }) => {
+      callGemini: async ({ apiKey }) => {
         triedKeys1.push(apiKey);
-        if (apiKey === 'groq-k1') {
+        if (apiKey === 'gem-k1') {
           throw new Error('429 rate limit exceeded');
         }
-        return { content: 'Handled by Groq key 2' };
+        return { text: 'Handled by Gemini key 2' };
       },
     }
   );
-  assert.deepEqual(triedKeys1, ['groq-k1', 'groq-k2']);
+  assert.deepEqual(triedKeys1, ['gem-k1', 'gem-k2']);
   assert.equal(res1.kind, 'final');
   if (res1.kind === 'final') {
-    assert.equal(res1.provider, 'groq');
+    assert.equal(res1.provider, 'gemini');
     assert.equal(res1.keySlot, 2);
     assert.equal(res1.fallbackUsed, true);
   }
 
-  // Subsequent request within cooldown skips groq-k1 and starts directly on groq-k2
+  // Subsequent request within cooldown skips gem-k1 and starts directly on gem-k2
   const triedKeysCooldown: string[] = [];
   await handleCopilotTurn(
     {
@@ -760,17 +761,17 @@ test('Waterfall fallback: Groq priority -> Groq keys 1..2 -> Gemini keys 1..3, c
       },
       nowMs: () => now + 5_000,
       cooldownStore: cooldowns,
-      callGroq: async ({ apiKey }) => {
+      callGemini: async ({ apiKey }) => {
         triedKeysCooldown.push(apiKey);
-        return { content: 'Directly used Groq key 2 during cooldown' };
+        return { text: 'Directly used Gemini key 2 during cooldown' };
       },
     }
   );
-  assert.deepEqual(triedKeysCooldown, ['groq-k2']);
+  assert.deepEqual(triedKeysCooldown, ['gem-k2']);
 
-  // 2. All Groq keys + Gemini #1 & #2 exhaust -> Gemini #3 succeeds, even mid-turn after a Groq tool call!
+  // 2. All Gemini keys + Groq #1 exhaust -> Groq #2 succeeds, even mid-turn after a Gemini tool call!
   const midTurnOrder: string[] = [];
-  let sawToolResponseInGemini = false;
+  let sawToolResultInGroq = false;
   const resMidTurn = await handleCopilotTurn(
     {
       provider: 'auto',
@@ -779,15 +780,16 @@ test('Waterfall fallback: Groq priority -> Groq keys 1..2 -> Gemini keys 1..3, c
       userMessage: 'Check historical totals.',
       turnSteps: [
         {
-          provider: 'groq',
+          provider: 'gemini',
           modelTurnPayload: {
-            role: 'assistant',
-            content: null,
-            tool_calls: [
+            role: 'model',
+            parts: [
               {
-                id: 'tc_prev',
-                type: 'function',
-                function: { name: 'calculate_kpi_funnel', arguments: '{"scope":"historical"}' },
+                functionCall: {
+                  id: 'tc_prev',
+                  name: 'calculate_kpi_funnel',
+                  args: { scope: 'historical' },
+                },
               },
             ],
           },
@@ -809,32 +811,63 @@ test('Waterfall fallback: Groq priority -> Groq keys 1..2 -> Gemini keys 1..3, c
       },
       nowMs: () => now + 120_000, // after cooldown expiry
       cooldownStore: new Map(),
-      callGroq: async ({ apiKey }) => {
+      callGemini: async ({ apiKey }) => {
         midTurnOrder.push(apiKey);
-        throw new Error('429 Too Many Requests');
+        throw new Error('429 RESOURCE_EXHAUSTED');
       },
-      callGemini: async ({ apiKey, contents }) => {
+      callGroq: async ({ apiKey, messages }) => {
         midTurnOrder.push(apiKey);
-        if (apiKey !== 'gem-k3') {
-          throw new Error('429 RESOURCE_EXHAUSTED');
+        if (apiKey !== 'groq-k2') {
+          throw new Error('429 Too Many Requests');
         }
-        sawToolResponseInGemini = contents.some((c) =>
-          (c.parts ?? []).some((p) => Boolean(p.functionResponse))
-        );
-        return { text: 'Continued seamlessly on Gemini key 3: 2,050 attendees.' };
+        sawToolResultInGroq = messages.some((m) => m.role === 'tool');
+        return { content: 'Continued seamlessly on Groq key 2: 2,050 attendees.' };
       },
     }
   );
-  assert.deepEqual(midTurnOrder, ['groq-k1', 'groq-k2', 'gem-k1', 'gem-k2', 'gem-k3']);
-  assert.equal(sawToolResponseInGemini, true);
+  assert.deepEqual(midTurnOrder, ['gem-k1', 'gem-k2', 'gem-k3', 'groq-k1', 'groq-k2']);
+  assert.equal(sawToolResultInGroq, true);
   assert.equal(resMidTurn.kind, 'final');
   if (resMidTurn.kind === 'final') {
-    assert.equal(resMidTurn.provider, 'gemini');
-    assert.equal(resMidTurn.keySlot, 3);
+    assert.equal(resMidTurn.provider, 'groq');
+    assert.equal(resMidTurn.keySlot, 2);
     assert.equal(resMidTurn.fallbackUsed, true);
   }
 
-  // 3. All 5 keys fail -> returns error without leaking any raw key string
+  // 3. Hung provider times out via AbortController and falls through to next provider
+  let geminiAborted = false;
+  const timeoutRes = await handleCopilotTurn(
+    {
+      provider: 'auto',
+      clientContext: ctx,
+      history: [],
+      userMessage: 'Test timeout fallback.',
+      turnSteps: [],
+    },
+    {
+      config: {
+        geminiApiKeys: ['gem-hung'],
+        groqApiKeys: ['groq-fast'],
+      },
+      cooldownStore: new Map(),
+      requestTimeoutMs: 40,
+      callGemini: async ({ signal }) => {
+        signal?.addEventListener('abort', () => {
+          geminiAborted = true;
+        });
+        return new Promise(() => {});
+      },
+      callGroq: async () => ({ content: 'Recovered via Groq after Gemini timeout' }),
+    }
+  );
+  assert.equal(geminiAborted, true);
+  assert.equal(timeoutRes.kind, 'final');
+  if (timeoutRes.kind === 'final') {
+    assert.equal(timeoutRes.provider, 'groq');
+    assert.equal(timeoutRes.fallbackUsed, true);
+  }
+
+  // 4. All 5 keys fail -> returns clear user-facing error without leaking any raw key string
   const allFail = await handleCopilotTurn(
     {
       provider: 'auto',
@@ -858,6 +891,9 @@ test('Waterfall fallback: Groq priority -> Groq keys 1..2 -> Gemini keys 1..3, c
     }
   );
   assert.equal(allFail.kind, 'error');
+  if (allFail.kind === 'error') {
+    assert.equal(allFail.message, 'AI providers are busy, please retry in a moment.');
+  }
   const failStr = JSON.stringify(allFail);
   for (const k of ['secret-groq-1', 'secret-groq-2', 'secret-gem-1', 'secret-gem-2', 'secret-gem-3']) {
     assert.equal(failStr.includes(k), false);

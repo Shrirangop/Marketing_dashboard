@@ -808,8 +808,8 @@ export function CopilotPanel({
                 className="px-2 py-0.5 text-[11px] bg-white border border-slate-200 rounded text-slate-700 focus:outline-2 focus:outline-[#1D4ED8]"
               >
                 <option value="auto">
-                  Auto Waterfall (Groq {serverStatus.keyCounts?.groq ?? 0} → Gemini{' '}
-                  {serverStatus.keyCounts?.gemini ?? 0})
+                  Auto Waterfall (Gemini {serverStatus.keyCounts?.gemini ?? 0} → Groq{' '}
+                  {serverStatus.keyCounts?.groq ?? 0})
                 </option>
                 {serverStatus.models.map((m) => (
                   <option key={`${m.provider}::${m.id}`} value={`${m.provider}::${m.id}`}>
