@@ -291,7 +291,7 @@ export function HistoricalOverviewPanel({
                 ? `${analysis.selectedChannel} Verified Att.`
                 : 'Verified External Attendance'}
             </span>
-            <span className="text-[11px] font-medium text-[#15803D]">Headline</span>
+            <span className="text-[11px] font-medium text-[#15803D]"></span>
           </div>
           <div className="mt-2 font-mono-num text-2xl font-semibold text-slate-900">
             {analysis.eventStage === 'pre_event' && analysis.headline.verifiedExternalAttendance === 0
@@ -341,7 +341,7 @@ export function HistoricalOverviewPanel({
             <span className="text-xs font-medium text-slate-500">
               Net Marketing Expenditure
             </span>
-            <span className="text-[11px] font-medium text-[#15803D]">Headline</span>
+            <span className="text-[11px] font-medium text-[#15803D]"></span>
           </div>
           <div className="mt-2 font-mono-num text-2xl font-semibold text-slate-900">
             {formatINR(analysis.headline.netMarketingSpendInr)}
@@ -389,7 +389,7 @@ export function HistoricalOverviewPanel({
             <span className="text-xs font-medium text-slate-500">
               Unique Registrations
             </span>
-            <span className="text-[11px] font-medium text-[#15803D]">Headline</span>
+            <span className="text-[11px] font-medium text-[#15803D]"></span>
           </div>
           <div className="mt-2 font-mono-num text-2xl font-semibold text-slate-900">
             {formatNumber(analysis.headline.uniqueRegistrations)}
@@ -416,7 +416,7 @@ export function HistoricalOverviewPanel({
             <span className="text-xs font-medium text-slate-500">
               Cost per Verified Attendee (CPA)
             </span>
-            <span className="text-[11px] font-medium text-[#15803D]">Headline</span>
+            <span className="text-[11px] font-medium text-[#15803D]"></span>
           </div>
           <div
             className="mt-2 font-mono-num text-2xl font-semibold text-slate-900"
@@ -447,12 +447,9 @@ export function HistoricalOverviewPanel({
         <div className="lg:col-span-5 bg-white border border-slate-200 rounded-md p-5 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
-              <div className="flex items-center gap-2">
-                <Target className="w-4 h-4 text-[#1D4ED8]" />
-                <h3 className="font-display text-sm font-semibold text-slate-900">
-                  Event-Wide Targets vs Actuals
-                </h3>
-              </div>
+              <h3 className="font-display text-sm font-semibold text-slate-900">
+                Event-Wide Targets vs Actuals
+              </h3>
               <span className="text-[11px] font-medium text-slate-600 bg-slate-100 px-2 py-0.5 rounded">
                 {analysis.targets.activeTarget
                   ? `Target ${analysis.targets.activeTarget.target_version}`
@@ -509,7 +506,7 @@ export function HistoricalOverviewPanel({
                 Cohort &amp; Media Summary ({analysis.selectedChannel ?? 'All Channels'})
               </h3>
               <span className="text-[11px] text-slate-500">
-                Essential &amp; High-Value KPIs
+                Sourced cohort metrics
               </span>
             </div>
 

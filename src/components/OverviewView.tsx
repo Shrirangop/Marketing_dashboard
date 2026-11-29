@@ -59,7 +59,7 @@ interface OverviewViewProps {
 
 type SortKey = 'id' | 'currentSpend' | 'projectedAttendees' | 'modelCredit' | 'projectedCpa' | 'spendSharePct';
 
-const FUNNEL_BAR_COLORS = ['#94A3B8', '#64748B', '#3B82F6', '#1D4ED8'];
+const FUNNEL_BAR_COLORS = ['#CBD5E1', '#94A3B8', '#64748B', '#1D4ED8'];
 
 export function OverviewView({
   datasetMode,
@@ -212,7 +212,22 @@ export function OverviewView({
       </div>
 
       {/* Primary KPI Strip */}
-      <section aria-label="Key Performance Indicators" className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
+      <section aria-label="2026 Planning Model Forecast" className="space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-display text-sm font-semibold text-slate-900">
+            {isPlan ? '2026 Planning Model (assumptions)' : 'Historical Baseline KPIs'}
+          </h3>
+          {isPlan && (
+            <span className="text-xs text-[#B45309] font-medium">
+              Assumption-based forecast · not observed actuals
+            </span>
+          )}
+        </div>
+
+        <div
+          aria-label="Key Performance Indicators"
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5"
+        >
         {/* KPI 1: Attendees */}
         <div className="bg-white border border-slate-200 rounded-md p-4 flex flex-col justify-between">
           <div className="flex items-center justify-between gap-2">
@@ -418,7 +433,7 @@ export function OverviewView({
         </div>
 
         {/* KPI 5: Execution Task Completion */}
-        <div className="bg-white border border-slate-200 rounded-md p-4 flex flex-col justify-between sm:col-span-2 xl:col-span-1">
+        <div className="bg-white border border-slate-200 rounded-md p-4 flex flex-col justify-between sm:col-span-2 lg:col-span-1">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-slate-500">
               Task Completion
@@ -458,6 +473,7 @@ export function OverviewView({
             </p>
           </div>
         </div>
+        </div>
       </section>
 
       {/* Analytical Split: Funnel Chart + Lift Bridge / Historical Audit */}
@@ -467,7 +483,7 @@ export function OverviewView({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-100">
             <div>
               <h3 className="font-display text-sm font-semibold text-slate-900">
-                Campaign Registration-to-Check-in Funnel (Excl. Walk-ins)
+                Where registrants drop off
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
                 Unique campaign leads → registrations → confirmations → registered verified (+ {formatNumber(summary.walkInAttendees)} walk-ins separate)
@@ -478,7 +494,7 @@ export function OverviewView({
                 isPlan ? 'text-[#B45309]' : 'text-[#15803D]'
               }`}
             >
-              {isPlan ? 'Model/Assumed' : 'Sourced (2025 Actuals)'}
+              {isPlan ? '2026 Planning Model' : 'Sourced (2025 Actuals)'}
             </span>
           </div>
 
@@ -626,7 +642,7 @@ export function OverviewView({
                 <div className="flex items-start justify-between gap-2 pb-4 border-b border-slate-100">
                   <div>
                     <h3 className="font-display text-sm font-semibold text-slate-900">
-                      Sequential Lift Bridge ({formatNumber(histTotalAttendees)} → {formatNumber(summary.attendees, 1)})
+                      How 2026 reaches {formatNumber(summary.attendees, 1)} attendees (from {formatNumber(histTotalAttendees)})
                     </h3>
                     <p className="text-xs text-slate-500 mt-0.5">
                       {formatSignedNumber(summary.deltaVsHistorical, 1)} net attendees vs historical baseline
