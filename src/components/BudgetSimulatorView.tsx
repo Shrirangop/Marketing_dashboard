@@ -66,8 +66,8 @@ interface BudgetSimulatorViewProps {
   onUpdateBudgets: (budgets: Record<string, number>) => void;
   onUpdateBudgetSettings: (settings: BudgetModelSettings, reoptimise?: boolean) => void;
   onToggleChannelLock: (channelId: string) => void;
-  onRestoreOptimal: () => void;
-  onReoptimiseRemaining: () => void;
+  onRestoreOptimal: () => { ok: boolean; reason?: string } | void;
+  onReoptimiseRemaining: () => { ok: boolean; reason?: string } | void;
   onUpdateOperationalAssumptions: (ops: OperationalAssumptions) => void;
   onApplyTargetResult: (
     requiredMarketingBudget: number,
@@ -230,11 +230,28 @@ export function BudgetSimulatorView({
   };
 
   const handleRequestRestoreOptimal = () => {
+    if (!optimisation.feasible) {
+      setFeedbackNote({
+        type: 'error',
+        text:
+          optimisation.infeasibilityReason ??
+          optimisation.unsupportedReason ??
+          'Cannot restore optimal: current budget is infeasible.',
+      });
+      return;
+    }
     if (hasLockedChannels || hasManualDeviation) {
       setConfirmRestoreOpt(true);
     } else {
-      onRestoreOptimal();
-      setFeedbackNote({ type: 'info', text: 'Allocation matches the model optimum.' });
+      const res = onRestoreOptimal();
+      if (res && !res.ok) {
+        setFeedbackNote({
+          type: 'error',
+          text: res.reason ?? 'Cannot restore optimal: current budget is infeasible.',
+        });
+      } else {
+        setFeedbackNote({ type: 'info', text: 'Allocation matches the model optimum.' });
+      }
     }
   };
 
@@ -313,7 +330,25 @@ export function BudgetSimulatorView({
             <button
               type="button"
               onClick={() => {
-                onReoptimiseRemaining();
+                const res = onReoptimiseRemaining();
+                if (res && !res.ok) {
+                  setFeedbackNote({
+                    type: 'error',
+                    text:
+                      res.reason ??
+                      'Cannot re-optimise unlocked channels: current budget or constraints are infeasible.',
+                  });
+                  return;
+                }
+                if (!optimisation.feasible) {
+                  setFeedbackNote({
+                    type: 'error',
+                    text:
+                      optimisation.infeasibilityReason ??
+                      'Cannot re-optimise unlocked channels: current budget or constraints are infeasible.',
+                  });
+                  return;
+                }
                 setFeedbackNote({
                   type: 'info',
                   text: hasLockedChannels
@@ -357,7 +392,25 @@ export function BudgetSimulatorView({
               type="button"
               onClick={() => {
                 setConfirmRestoreOpt(false);
-                onRestoreOptimal();
+                const res = onRestoreOptimal();
+                if (res && !res.ok) {
+                  setFeedbackNote({
+                    type: 'error',
+                    text:
+                      res.reason ??
+                      'Cannot restore optimal: current budget or constraints are infeasible.',
+                  });
+                  return;
+                }
+                if (!optimisation.feasible) {
+                  setFeedbackNote({
+                    type: 'error',
+                    text:
+                      optimisation.infeasibilityReason ??
+                      'Cannot restore optimal: current budget is infeasible.',
+                  });
+                  return;
+                }
                 setFeedbackNote({
                   type: 'info',
                   text: 'Cleared locks and manual overrides; restored constrained optimum.',
@@ -630,7 +683,22 @@ export function BudgetSimulatorView({
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>
               <strong>Infeasible Budget:</strong>{' '}
-              {optimisation.infeasibilityReason ?? optimisation.unsupportedReason}
+              {optimisation.infeasibilityReason ?? optimisation.unsupportedReason}{' '}
+              {optimisation.minFeasibleMarketingBudget > 0 && (
+                <>
+                  Minimum marketing spend at the 0.75x floor is{' '}
+                  <strong className="font-mono-num">
+                    {formatINR(optimisation.minFeasibleMarketingBudget)}
+                  </strong>
+                  , which exceeds the{' '}
+                  <strong className="font-mono-num">{formatINR(marketingCap)}</strong> marketing budget.
+                  Raise Total Planning Budget to at least{' '}
+                  <strong className="font-mono-num">
+                    {formatINR(optimisation.minFeasibleMarketingBudget + budgetSettings.reserve)}
+                  </strong>{' '}
+                  to restore a valid allocation and forecast.
+                </>
+              )}
             </span>
           </div>
         )}
@@ -690,43 +758,61 @@ export function BudgetSimulatorView({
             </span>
           </div>
           <div className="mt-1.5 font-mono-num text-2xl font-semibold text-slate-900">
-            {formatINR(marketingUsed)}
+            {optimisation.feasible ? formatINR(marketingUsed) : '—'}
           </div>
           <div className="mt-2 w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
             <div
               className={`h-full transition-all duration-150 ${
                 !optimisation.feasible ? 'bg-[#B91C1C]' : 'bg-[#1D4ED8]'
               }`}
-              style={{ width: `${utilizationPct}%` }}
+              style={{ width: `${optimisation.feasible ? utilizationPct : 0}%` }}
             />
           </div>
           <div className="mt-1.5 text-[11px] text-slate-500 font-mono-num">
-            Budget {formatINR(marketingCap)} · Reserve {formatINR(planSummary.operationalReserve)}
+            {optimisation.feasible
+              ? `Budget ${formatINR(marketingCap)} · Reserve ${formatINR(planSummary.operationalReserve)}`
+              : `Budget ${formatINR(marketingCap)} < min ${formatINR(optimisation.minFeasibleMarketingBudget)}`}
           </div>
         </div>
 
         <div className="bg-white border border-slate-200 rounded-md p-4">
           <div className="flex items-center justify-between text-xs text-slate-500">
             <span>Deliverable Attendees</span>
-            <span className="text-[11px] font-medium text-[#B45309]">Model/Assumed</span>
+            <span className="text-[11px] font-medium text-[#B45309]">
+              {optimisation.feasible ? 'Model/Assumed' : 'Suspended'}
+            </span>
           </div>
           <div
             className="mt-1.5 font-mono-num text-2xl font-semibold text-slate-900"
-            title={`Exact computed: ${planSummary.attendees.toFixed(2)}`}
+            title={
+              optimisation.feasible
+                ? `Exact computed: ${planSummary.attendees.toFixed(2)}`
+                : 'Forecast suspended while budget is infeasible'
+            }
           >
-            {formatNumber(planSummary.attendees)}
-            <span className="ml-1.5 text-xs font-normal text-slate-400">
-              ({planSummary.attendees.toFixed(1)})
-            </span>
+            {optimisation.feasible ? (
+              <>
+                {formatNumber(planSummary.attendees)}
+                <span className="ml-1.5 text-xs font-normal text-slate-400">
+                  ({planSummary.attendees.toFixed(1)})
+                </span>
+              </>
+            ) : (
+              '—'
+            )}
           </div>
           <div className="mt-2 text-xs text-slate-600 flex items-center justify-between">
             <span>vs Base ({formatNumber(planSummary.baseTarget)})</span>
             <span
               className={`font-mono-num font-medium ${
-                planSummary.deltaVsBaseTarget >= 0 ? 'text-[#15803D]' : 'text-[#B91C1C]'
+                !optimisation.feasible
+                  ? 'text-[#B91C1C]'
+                  : planSummary.deltaVsBaseTarget >= 0
+                  ? 'text-[#15803D]'
+                  : 'text-[#B91C1C]'
               }`}
             >
-              {formatSignedNumber(planSummary.deltaVsBaseTarget, 1)}
+              {optimisation.feasible ? formatSignedNumber(planSummary.deltaVsBaseTarget, 1) : 'Infeasible'}
             </span>
           </div>
           <div className="mt-0.5 text-xs text-slate-500 flex items-center justify-between">
@@ -736,7 +822,9 @@ export function BudgetSimulatorView({
                 : `vs Stretch (${formatNumber(planSummary.stretchTarget)})`}
             </span>
             <span className="font-mono-num">
-              {planSummary.venueCapacity !== null
+              {!optimisation.feasible
+                ? '—'
+                : planSummary.venueCapacity !== null
                 ? planSummary.excessDemand > 0
                   ? `${formatNumber(planSummary.excessDemand, 0)} excess`
                   : 'Within cap'
@@ -751,22 +839,28 @@ export function BudgetSimulatorView({
             <span className="font-mono-num text-[11px] text-slate-500">Target ≤ ₹115</span>
           </div>
           <div className="mt-1.5 font-mono-num text-2xl font-semibold text-slate-900">
-            {formatINR(planSummary.blendedCpa)}
+            {optimisation.feasible ? formatINR(planSummary.blendedCpa) : '—'}
           </div>
           <div className="mt-2 text-xs text-slate-600 flex items-center justify-between">
             <span>Marketing-Only CPA</span>
-            <span className="font-mono-num">{formatINR(planSummary.marketingOnlyCpa)}</span>
+            <span className="font-mono-num">
+              {optimisation.feasible ? formatINR(planSummary.marketingOnlyCpa) : '—'}
+            </span>
           </div>
           <div className="mt-0.5 text-xs text-slate-500 flex items-center justify-between">
             <span>vs 2025 Baseline (₹134)</span>
             <span
               className={`font-mono-num font-medium whitespace-nowrap ${
-                planSummary.blendedCpa !== null && planSummary.blendedCpa <= 134
+                !optimisation.feasible
+                  ? 'text-slate-500'
+                  : planSummary.blendedCpa !== null && planSummary.blendedCpa <= 134
                   ? 'text-[#15803D]'
                   : 'text-[#B91C1C]'
               }`}
             >
-              {planSummary.blendedCpa === null
+              {!optimisation.feasible
+                ? '—'
+                : planSummary.blendedCpa === null
                 ? 'N/A'
                 : Math.round(planSummary.blendedCpa) === 134
                 ? 'Baseline'
@@ -781,34 +875,74 @@ export function BudgetSimulatorView({
           <div className="flex items-center justify-between text-xs text-slate-500">
             <span>vs Model Optimum</span>
             <span className="font-mono-num text-[11px] text-slate-500">
-              {planSummary.opportunityCostAttendees > 0.1 ? 'Opportunity Cost' : 'Optimal'}
+              {!optimisation.feasible
+                ? 'Infeasible'
+                : planSummary.opportunityCostAttendees > 0.1
+                ? 'Opportunity Cost'
+                : 'Optimal'}
             </span>
           </div>
           <div
             className={`mt-1.5 font-mono-num text-2xl font-semibold ${
-              planSummary.opportunityCostAttendees > 0.1 ? 'text-[#B45309]' : 'text-[#15803D]'
+              !optimisation.feasible
+                ? 'text-[#B91C1C]'
+                : planSummary.opportunityCostAttendees > 0.1
+                ? 'text-[#B45309]'
+                : 'text-[#15803D]'
             }`}
           >
-            {planSummary.opportunityCostAttendees > 0.1
+            {!optimisation.feasible
+              ? '—'
+              : planSummary.opportunityCostAttendees > 0.1
               ? `-${formatNumber(planSummary.opportunityCostAttendees, 1)}`
               : '0.0'}
           </div>
           <div className="mt-2 text-xs text-slate-600 flex items-center justify-between">
             <span>Campaign Model Credit</span>
             <span className="font-mono-num text-slate-800">
-              {formatNumber(planSummary.totalModelCredit, 1)}
+              {optimisation.feasible ? formatNumber(planSummary.totalModelCredit, 1) : '—'}
             </span>
           </div>
           <div className="mt-0.5 text-xs text-slate-500 flex items-center justify-between">
             <span>Ops Lift + Walk-ins</span>
             <span className="font-mono-num">
-              +{formatNumber(planSummary.operationalLift, 1)} / {planSummary.walkInAttendees}
+              {optimisation.feasible
+                ? `+${formatNumber(planSummary.operationalLift, 1)} / ${planSummary.walkInAttendees}`
+                : '—'}
             </span>
           </div>
         </div>
       </section>
 
       {/* Main Simulator Workspace: Channel Sliders + Right Column Analytics */}
+      {!optimisation.feasible ? (
+        <section
+          role="alert"
+          aria-label="Infeasible Allocation Notice"
+          className="bg-white border border-red-200 rounded-md p-6 text-xs text-slate-700 space-y-2"
+        >
+          <div className="flex items-center gap-2 font-semibold text-[#B91C1C] text-sm">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>Allocation &amp; Forecast Suspended — Current Budget Is Infeasible</span>
+          </div>
+          <p>
+            The prior channel allocation is hidden and is not valid for a{' '}
+            <strong className="font-mono-num">{formatINR(budgetSettings.totalBudget)}</strong>{' '}
+            planning budget ({formatINR(marketingCap)} marketing after {formatINR(budgetSettings.reserve)} reserve).
+            Minimum marketing spend under the 0.75x channel floor and active locks is{' '}
+            <strong className="font-mono-num">
+              {formatINR(optimisation.minFeasibleMarketingBudget)}
+            </strong>.
+          </p>
+          <p className="text-slate-600">
+            Increase Total Planning Budget to at least{' '}
+            <strong className="font-mono-num">
+              {formatINR(optimisation.minFeasibleMarketingBudget + budgetSettings.reserve)}
+            </strong>{' '}
+            (for example ₹300,000) to restore normal channel allocations and forecasts.
+          </p>
+        </section>
+      ) : (
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Channel Sliders, Locks & Optimum Reference */}
         <section className="xl:col-span-7 bg-white border border-slate-200 rounded-md overflow-hidden">
@@ -1146,6 +1280,7 @@ export function BudgetSimulatorView({
           </section>
         </div>
       </div>
+      )}
 
       {/* Update 02 Expandable Growth Levers & Capacity Panel */}
       <GrowthLeversPanel

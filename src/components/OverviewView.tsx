@@ -474,7 +474,6 @@ export function OverviewView({
           </div>
         </div>
         </div>
-
         {isPlan && activeCampaignSummary && (
           <aside
             aria-label="Live campaign actuals"
@@ -707,7 +706,7 @@ export function OverviewView({
                 <div className="flex items-start justify-between gap-2 pb-4 border-b border-slate-100">
                   <div>
                     <h3 className="font-display text-sm font-semibold text-slate-900">
-                      How 2026 reaches {formatNumber(summary.attendees, 1)} attendees (from {formatNumber(histTotalAttendees)})
+                      How 2026 reaches {formatNumber(summary.attendees)} attendees (from {formatNumber(histTotalAttendees)})
                     </h3>
                     <p className="text-xs text-slate-500 mt-0.5">
                       {formatSignedNumber(summary.deltaVsHistorical, 1)} net attendees vs historical baseline

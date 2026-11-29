@@ -22,6 +22,37 @@ import { invalidateAnalyticsCache } from './dataAnalytics';
 import { detectEventStage, makeRateMetric } from './historicalAnalytics';
 import { extractLocalDateInTimeZone } from './workbookParser';
 
+/**
+ * Computes a rate metric while keeping missing (`null`) inputs distinct from explicit `0`.
+ */
+function makeNullableRateMetric(
+  numerator: number | null,
+  denominator: number | null,
+  scale: number,
+  missingNumeratorReason: string,
+  invalidDenominatorReason: string
+): RateMetric {
+  if (numerator === null) {
+    return {
+      numerator: 0,
+      denominator: denominator !== null && Number.isFinite(denominator) ? denominator : 0,
+      value: null,
+      status: 'unavailable',
+      reason: missingNumeratorReason,
+    };
+  }
+  if (denominator === null || !Number.isFinite(denominator) || denominator <= 0) {
+    return {
+      numerator,
+      denominator: denominator !== null && Number.isFinite(denominator) ? denominator : 0,
+      value: null,
+      status: 'unavailable',
+      reason: invalidDenominatorReason,
+    };
+  }
+  return makeRateMetric(numerator, denominator, scale, invalidDenominatorReason);
+}
+
 export interface ActiveCampaignRow {
   campaignId: string;
   campaignName: string;
@@ -368,6 +399,7 @@ export interface ActiveObservationInput {
   newVerifiedAttendees: number | null;
   provenance?: Extract<DataProvenance, 'simulated_active' | 'user_observed'>;
   sourceNote?: string;
+  mergeExisting?: boolean;
 }
 
 export function upsertActiveCampaignObservation(
@@ -434,23 +466,47 @@ export function upsertActiveCampaignObservation(
 
   const nowIso = new Date().toISOString();
   const provenance = input.provenance ?? 'user_observed';
+  const existingAgg = active.aggregateRecords ?? [];
+  const prevRecord = existingAgg.find(
+    (r) => r.campaign_id === input.campaignId && r.reporting_date === reportingDate
+  );
+  const shouldMerge = input.mergeExisting !== false && prevRecord !== undefined;
+
   const record: ActiveCampaignAggregateRecord = {
     campaign_id: input.campaignId,
     reporting_date: reportingDate,
-    net_spend_inr: input.netSpendInr,
-    impressions: impCheck.value,
-    clicks: clicksCheck.value,
-    reported_reach: reachCheck.value,
-    new_leads: leadsCheck.value,
-    new_registrations: regsCheck.value,
-    confirmed_count_eod: confCheck.value,
-    new_verified_attendees: attCheck.value,
+    net_spend_inr:
+      input.netSpendInr !== null
+        ? input.netSpendInr
+        : shouldMerge
+        ? prevRecord.net_spend_inr
+        : null,
+    impressions:
+      impCheck.value !== null ? impCheck.value : shouldMerge ? prevRecord.impressions : null,
+    clicks: clicksCheck.value !== null ? clicksCheck.value : shouldMerge ? prevRecord.clicks : null,
+    reported_reach:
+      reachCheck.value !== null ? reachCheck.value : shouldMerge ? prevRecord.reported_reach : null,
+    new_leads:
+      leadsCheck.value !== null ? leadsCheck.value : shouldMerge ? prevRecord.new_leads : null,
+    new_registrations:
+      regsCheck.value !== null ? regsCheck.value : shouldMerge ? prevRecord.new_registrations : null,
+    confirmed_count_eod:
+      confCheck.value !== null
+        ? confCheck.value
+        : shouldMerge
+        ? prevRecord.confirmed_count_eod
+        : null,
+    new_verified_attendees:
+      attCheck.value !== null
+        ? attCheck.value
+        : shouldMerge
+        ? prevRecord.new_verified_attendees
+        : null,
     provenance,
-    source_note: input.sourceNote?.trim() || undefined,
+    source_note: input.sourceNote?.trim() || (shouldMerge ? prevRecord.source_note : undefined),
     updated_at: nowIso,
   };
 
-  const existingAgg = active.aggregateRecords ?? [];
   const filteredAgg = existingAgg.filter(
     (r) => !(r.campaign_id === input.campaignId && r.reporting_date === reportingDate)
   );
@@ -539,7 +595,29 @@ export function computeActiveCampaignOverview(
   const eventStage = detectEventStage(asOfDate, eventStartDate, eventEndDate);
 
   const aggFiltered = aggAll.filter((r) => r.reporting_date <= asOfDate);
-  const aggKeySet = new Set(aggFiltered.map((r) => `${r.campaign_id}::${r.reporting_date}`));
+  const aggSpendKeys = new Set(
+    aggFiltered.filter((r) => r.net_spend_inr !== null).map((r) => `${r.campaign_id}::${r.reporting_date}`)
+  );
+  const aggImpKeys = new Set(
+    aggFiltered.filter((r) => r.impressions !== null).map((r) => `${r.campaign_id}::${r.reporting_date}`)
+  );
+  const aggClicksKeys = new Set(
+    aggFiltered.filter((r) => r.clicks !== null).map((r) => `${r.campaign_id}::${r.reporting_date}`)
+  );
+  const aggReachKeys = new Set(
+    aggFiltered.filter((r) => r.reported_reach !== null).map((r) => `${r.campaign_id}::${r.reporting_date}`)
+  );
+  const aggLeadsKeys = new Set(
+    aggFiltered.filter((r) => r.new_leads !== null).map((r) => `${r.campaign_id}::${r.reporting_date}`)
+  );
+  const aggRegsKeys = new Set(
+    aggFiltered.filter((r) => r.new_registrations !== null).map((r) => `${r.campaign_id}::${r.reporting_date}`)
+  );
+  const aggAttKeys = new Set(
+    aggFiltered
+      .filter((r) => r.new_verified_attendees !== null)
+      .map((r) => `${r.campaign_id}::${r.reporting_date}`)
+  );
 
   const externalPeople = new Set(
     active.people
@@ -554,12 +632,9 @@ export function computeActiveCampaignOverview(
       .filter((r) => r.campaign_id === camp.campaign_id)
       .sort((a, b) => a.reporting_date.localeCompare(b.reporting_date));
 
-    // Non-overlapping granular rows for this campaign
+    // Granular rows up to asOfDate; individual metrics overridden at (campaign_id, date) level
     const campDaily = active.dailyMarketing.filter(
-      (d) =>
-        d.campaign_id === camp.campaign_id &&
-        d.activity_date <= asOfDate &&
-        !aggKeySet.has(`${d.campaign_id}::${d.activity_date}`)
+      (d) => d.campaign_id === camp.campaign_id && d.activity_date <= asOfDate
     );
 
     const campPeople = active.people.filter((p) => {
@@ -567,14 +642,20 @@ export function computeActiveCampaignOverview(
         return false;
       }
       const d = extractLocalDateInTimeZone(p.first_seen_at, tz);
-      return d <= asOfDate && !aggKeySet.has(`${camp.campaign_id}::${d}`);
+      return d <= asOfDate && !aggLeadsKeys.has(`${camp.campaign_id}::${d}`);
     });
     const campPersonIds = new Set(campPeople.map((p) => p.person_id));
 
+    // For registrations, check campaign membership across all external people of this campaign
+    const allCampExternalPeople = new Set(
+      active.people
+        .filter((p) => p.first_campaign_id === camp.campaign_id && externalPeople.has(p.person_id))
+        .map((p) => p.person_id)
+    );
     const campRegs = active.registrations.filter((r) => {
-      if (!campPersonIds.has(r.person_id)) return false;
+      if (!allCampExternalPeople.has(r.person_id)) return false;
       const d = extractLocalDateInTimeZone(r.registered_at, tz);
-      return d <= asOfDate && !aggKeySet.has(`${camp.campaign_id}::${d}`);
+      return d <= asOfDate && !aggRegsKeys.has(`${camp.campaign_id}::${d}`);
     });
     const campRegPersonIds = new Set(campRegs.map((r) => r.person_id));
 
@@ -600,11 +681,11 @@ export function computeActiveCampaignOverview(
     const campVerified = new Set(
       active.checkIns
         .filter((c) => {
-          if (!campRegPersonIds.has(c.person_id)) return false;
+          if (!allCampExternalPeople.has(c.person_id)) return false;
           const d = extractLocalDateInTimeZone(c.occurred_at, tz);
           return (
             d <= asOfDate &&
-            !aggKeySet.has(`${camp.campaign_id}::${d}`) &&
+            !aggAttKeys.has(`${camp.campaign_id}::${d}`) &&
             c.result.trim().toLowerCase() === 'admitted' &&
             c.verification.trim().toLowerCase() === 'verified'
           );
@@ -623,13 +704,15 @@ export function computeActiveCampaignOverview(
         ? 'granular'
         : 'none';
 
-    const overlapSkipped =
-      active.dailyMarketing.filter(
-        (d) =>
-          d.campaign_id === camp.campaign_id &&
-          d.activity_date <= asOfDate &&
-          aggKeySet.has(`${d.campaign_id}::${d.activity_date}`)
-      ).length > 0;
+    const overlapSkipped = campDaily.some((d) => {
+      const k = `${d.campaign_id}::${d.activity_date}`;
+      return (
+        aggSpendKeys.has(k) ||
+        aggImpKeys.has(k) ||
+        aggClicksKeys.has(k) ||
+        aggReachKeys.has(k)
+      );
+    });
 
     const limitations: string[] = [];
     if (sourceGrain === 'aggregate_only') {
@@ -643,6 +726,7 @@ export function computeActiveCampaignOverview(
       );
     }
 
+    let hasSpend = false;
     let spend = 0;
     let hasImp = false;
     let impressions = 0;
@@ -661,7 +745,10 @@ export function computeActiveCampaignOverview(
 
     for (const r of campAgg) {
       latestAggDate = r.reporting_date;
-      if (r.net_spend_inr !== null) spend += r.net_spend_inr;
+      if (r.net_spend_inr !== null) {
+        hasSpend = true;
+        spend += r.net_spend_inr;
+      }
       if (r.impressions !== null) {
         hasImp = true;
         impressions += r.impressions;
@@ -692,13 +779,23 @@ export function computeActiveCampaignOverview(
     }
 
     for (const d of campDaily) {
-      spend += d.marketing_spend_inr;
-      hasImp = true;
-      impressions += d.impressions;
-      hasClicks = true;
-      clicks += d.clicks;
-      hasReach = true;
-      reach += d.reported_reach;
+      const k = `${d.campaign_id}::${d.activity_date}`;
+      if (!aggSpendKeys.has(k)) {
+        hasSpend = true;
+        spend += d.marketing_spend_inr;
+      }
+      if (!aggImpKeys.has(k)) {
+        hasImp = true;
+        impressions += d.impressions;
+      }
+      if (!aggClicksKeys.has(k)) {
+        hasClicks = true;
+        clicks += d.clicks;
+      }
+      if (!aggReachKeys.has(k)) {
+        hasReach = true;
+        reach += d.reported_reach;
+      }
     }
     if (campPeople.length > 0) {
       hasLeads = true;
@@ -777,10 +874,11 @@ export function computeActiveCampaignOverview(
       impressions: hasImp ? impressions : null,
       clicks: hasClicks ? clicks : null,
       reportedReachSum: hasReach ? reach : null,
-      ctrPct: makeRateMetric(
-        clicks,
-        impressions,
+      ctrPct: makeNullableRateMetric(
+        hasClicks ? clicks : null,
+        hasImp ? impressions : null,
         100,
+        'Clicks not recorded.',
         hasImp ? 'Zero impressions; CTR unavailable.' : 'Impressions not recorded.'
       ),
       identifiedLeads: leadsOut,
@@ -789,40 +887,47 @@ export function computeActiveCampaignOverview(
       confirmedSnapshotDate,
       confirmedSnapshotStale,
       verifiedAttendees: attOut,
-      cplInr: makeRateMetric(
-        spend,
-        leadsOut ?? 0,
+      cplInr: makeNullableRateMetric(
+        hasSpend ? spend : null,
+        leadsOut,
         1,
+        'Spend not recorded.',
         leadsOut === null ? 'Identified leads not recorded.' : 'Zero identified leads.'
       ),
-      cprInr: makeRateMetric(
-        spend,
-        regsOut ?? 0,
+      cprInr: makeNullableRateMetric(
+        hasSpend ? spend : null,
+        regsOut,
         1,
+        'Spend not recorded.',
         regsOut === null ? 'Registrations not recorded.' : 'Zero registrations.'
       ),
-      cpaInr: makeRateMetric(spend, attOut ?? 0, 1, attUnavailableReason),
-      leadToRegPct: makeRateMetric(
-        regsOut ?? 0,
-        leadsOut ?? 0,
-        100,
-        leadsOut === null || leadsOut === 0
-          ? 'No identified leads to compute conversion.'
-          : 'Registrations not recorded.'
+      cpaInr: makeNullableRateMetric(
+        hasSpend ? spend : null,
+        attOut,
+        1,
+        'Spend not recorded.',
+        attUnavailableReason
       ),
-      regToConfirmPct: makeRateMetric(
-        currentConfirmed ?? 0,
-        regsOut ?? 0,
+      leadToRegPct: makeNullableRateMetric(
+        regsOut,
+        leadsOut,
         100,
-        regsOut === null || regsOut === 0
-          ? 'No registrations to compute confirmation rate.'
-          : 'Confirmation snapshot not recorded.'
+        'Registrations not recorded.',
+        leadsOut === null ? 'Identified leads not recorded.' : 'Zero identified leads to compute conversion.'
       ),
-      confirmToAttendPct: makeRateMetric(
-        attOut ?? 0,
-        currentConfirmed ?? 0,
+      regToConfirmPct: makeNullableRateMetric(
+        currentConfirmed,
+        regsOut,
         100,
-        attOut === null ? attUnavailableReason : 'No current confirmations.'
+        'Confirmation snapshot not recorded.',
+        regsOut === null ? 'Registrations not recorded.' : 'Zero registrations to compute confirmation rate.'
+      ),
+      confirmToAttendPct: makeNullableRateMetric(
+        attOut,
+        currentConfirmed,
+        100,
+        attUnavailableReason,
+        currentConfirmed === null ? 'Confirmation snapshot not recorded.' : 'No current confirmations.'
       ),
       registrationTarget: regTarget,
       registrationProgressPct:
@@ -834,18 +939,11 @@ export function computeActiveCampaignOverview(
               status: 'unavailable',
               reason: 'Registration target not set.',
             }
-          : regsOut === null
-          ? {
-              numerator: 0,
-              denominator: regTarget,
-              value: null,
-              status: 'unavailable',
-              reason: 'No registrations recorded yet.',
-            }
-          : makeRateMetric(
+          : makeNullableRateMetric(
               regsOut,
               regTarget,
               100,
+              'No registrations recorded yet.',
               'Registration target is zero.'
             ),
       attendanceTarget: attTarget,
@@ -858,18 +956,11 @@ export function computeActiveCampaignOverview(
               status: 'unavailable',
               reason: 'Attendance target not set.',
             }
-          : attOut === null
-          ? {
-              numerator: 0,
-              denominator: attTarget,
-              value: null,
-              status: 'unavailable',
-              reason: attUnavailableReason,
-            }
-          : makeRateMetric(
+          : makeNullableRateMetric(
               attOut,
               attTarget,
               100,
+              attUnavailableReason,
               'Attendance target is zero.'
             ),
       sourceGrain,
@@ -898,6 +989,14 @@ export function computeActiveCampaignOverview(
         : null;
       const imp = list.reduce((s, r) => s + (r.impressions ?? 0), 0);
       const clicks = list.reduce((s, r) => s + (r.clicks ?? 0), 0);
+      const anyLeads = list.some((r) => r.identifiedLeads !== null);
+      const anyRegs = list.some((r) => r.registrations !== null);
+      const anyImp = list.some((r) => r.impressions !== null);
+      const anyClicks = list.some((r) => r.clicks !== null);
+      const anySpend = list.some((r) => r.observationsCount > 0);
+      const ctrRows = list.filter((r) => r.clicks !== null && r.impressions !== null);
+      const ctrNum = ctrRows.length > 0 ? ctrRows.reduce((s, r) => s + (r.clicks ?? 0), 0) : null;
+      const ctrDen = ctrRows.length > 0 ? ctrRows.reduce((s, r) => s + (r.impressions ?? 0), 0) : null;
       return {
         channelName,
         campaignCount: list.length,
@@ -910,13 +1009,32 @@ export function computeActiveCampaignOverview(
         verifiedAttendees: att,
         impressions: imp,
         clicks,
-        ctrPct: makeRateMetric(clicks, imp, 100, 'Zero impressions.'),
-        cplInr: makeRateMetric(actual, leads, 1, 'No leads.'),
-        cprInr: makeRateMetric(actual, regs, 1, 'No registrations.'),
-        cpaInr: makeRateMetric(
-          actual,
-          att ?? 0,
+        ctrPct: makeNullableRateMetric(
+          anyClicks ? ctrNum : null,
+          anyImp ? ctrDen : null,
+          100,
+          'Clicks not recorded.',
+          anyImp ? 'Zero impressions.' : 'Impressions not recorded.'
+        ),
+        cplInr: makeNullableRateMetric(
+          anySpend ? actual : null,
+          anyLeads ? leads : null,
           1,
+          'Spend not recorded.',
+          anyLeads ? 'Zero leads.' : 'Identified leads not recorded.'
+        ),
+        cprInr: makeNullableRateMetric(
+          anySpend ? actual : null,
+          anyRegs ? regs : null,
+          1,
+          'Spend not recorded.',
+          anyRegs ? 'Zero registrations.' : 'Registrations not recorded.'
+        ),
+        cpaInr: makeNullableRateMetric(
+          anySpend ? actual : null,
+          att,
+          1,
+          'Spend not recorded.',
           eventStage === 'pre_event' && att === null
             ? 'Not yet measurable before event start.'
             : 'No verified attendees.'
@@ -944,6 +1062,17 @@ export function computeActiveCampaignOverview(
   const totalImp = scopedRows.reduce((s, r) => s + (r.impressions ?? 0), 0);
   const totalClicks = scopedRows.reduce((s, r) => s + (r.clicks ?? 0), 0);
   const totalReach = scopedRows.reduce((s, r) => s + (r.reportedReachSum ?? 0), 0);
+  const anyLeadsTotal = scopedRows.some((r) => r.identifiedLeads !== null);
+  const anyRegsTotal = scopedRows.some((r) => r.registrations !== null);
+  const anyImpTotal = scopedRows.some((r) => r.impressions !== null);
+  const anyClicksTotal = scopedRows.some((r) => r.clicks !== null);
+  const anySpendTotal = scopedRows.some((r) => r.observationsCount > 0);
+  const ctrPairs = scopedRows.filter((r) => r.clicks !== null && r.impressions !== null);
+  const ctrClicksScoped = ctrPairs.length > 0 ? ctrPairs.reduce((s, r) => s + (r.clicks ?? 0), 0) : null;
+  const ctrImpScoped = ctrPairs.length > 0 ? ctrPairs.reduce((s, r) => s + (r.impressions ?? 0), 0) : null;
+  const l2rPairs = scopedRows.filter((r) => r.registrations !== null && r.identifiedLeads !== null);
+  const l2rRegsScoped = l2rPairs.length > 0 ? l2rPairs.reduce((s, r) => s + (r.registrations ?? 0), 0) : null;
+  const l2rLeadsScoped = l2rPairs.length > 0 ? l2rPairs.reduce((s, r) => s + (r.identifiedLeads ?? 0), 0) : null;
 
   const regTargets = scopedRows
     .map((r) => r.registrationTarget)
@@ -999,25 +1128,60 @@ export function computeActiveCampaignOverview(
       impressions: totalImp,
       clicks: totalClicks,
       reportedReachSum: totalReach,
-      ctrPct: makeRateMetric(totalClicks, totalImp, 100, 'Zero impressions in scope.'),
-      cplInr: makeRateMetric(totalActual, totalLeads, 1, 'Zero identified leads in scope.'),
-      cprInr: makeRateMetric(totalActual, totalRegs, 1, 'Zero registrations in scope.'),
-      cpaInr: makeRateMetric(
-        totalActual,
-        totalAtt ?? 0,
+      ctrPct: makeNullableRateMetric(
+        anyClicksTotal ? ctrClicksScoped : null,
+        anyImpTotal ? ctrImpScoped : null,
+        100,
+        'Clicks not recorded in scope.',
+        anyImpTotal ? 'Zero impressions in scope.' : 'Impressions not recorded in scope.'
+      ),
+      cplInr: makeNullableRateMetric(
+        anySpendTotal ? totalActual : null,
+        anyLeadsTotal ? totalLeads : null,
         1,
+        'Spend not recorded in scope.',
+        anyLeadsTotal ? 'Zero identified leads in scope.' : 'Identified leads not recorded in scope.'
+      ),
+      cprInr: makeNullableRateMetric(
+        anySpendTotal ? totalActual : null,
+        anyRegsTotal ? totalRegs : null,
+        1,
+        'Spend not recorded in scope.',
+        anyRegsTotal ? 'Zero registrations in scope.' : 'Registrations not recorded in scope.'
+      ),
+      cpaInr: makeNullableRateMetric(
+        anySpendTotal ? totalActual : null,
+        totalAtt,
+        1,
+        'Spend not recorded in scope.',
         eventStage === 'pre_event' && totalAtt === null
           ? 'Not yet measurable before event start.'
           : 'Zero verified attendees in scope.'
       ),
-      leadToRegPct: makeRateMetric(totalRegs, totalLeads, 100, 'Zero identified leads in scope.'),
-      registrationTargetTotal: regTargetTotal,
-      registrationProgressPct: makeRateMetric(
-        totalRegs,
-        regTargetTotal ?? 0,
+      leadToRegPct: makeNullableRateMetric(
+        anyRegsTotal ? l2rRegsScoped : null,
+        anyLeadsTotal ? l2rLeadsScoped : null,
         100,
-        'No registration targets configured.'
+        'Registrations not recorded in scope.',
+        anyLeadsTotal ? 'Zero identified leads in scope.' : 'Identified leads not recorded in scope.'
       ),
+      registrationTargetTotal: regTargetTotal,
+      registrationProgressPct:
+        regTargetTotal === null
+          ? {
+              numerator: totalRegs,
+              denominator: 0,
+              value: null,
+              status: 'unavailable',
+              reason: 'No registration targets configured.',
+            }
+          : makeNullableRateMetric(
+              anyRegsTotal ? totalRegs : null,
+              regTargetTotal,
+              100,
+              'No registrations recorded yet.',
+              'No registration targets configured.'
+            ),
       attendanceTargetTotal: attTargetTotal,
       attendanceProgressPct:
         totalAtt === null
@@ -1093,11 +1257,20 @@ export function computeActiveTrendSeries(params: {
   const aggFiltered = aggAll.filter(
     (r) => r.reporting_date <= effectiveEnd && matchingCids.has(r.campaign_id)
   );
-  const aggKeySet = new Set(aggFiltered.map((r) => `${r.campaign_id}::${r.reporting_date}`));
+  const aggSpendKeys = new Set(
+    aggFiltered.filter((r) => r.net_spend_inr !== null).map((r) => `${r.campaign_id}::${r.reporting_date}`)
+  );
+  const aggImpKeys = new Set(
+    aggFiltered.filter((r) => r.impressions !== null).map((r) => `${r.campaign_id}::${r.reporting_date}`)
+  );
+  const aggClicksKeys = new Set(
+    aggFiltered.filter((r) => r.clicks !== null).map((r) => `${r.campaign_id}::${r.reporting_date}`)
+  );
 
   const spendByDate = new Map<string, number>();
   const impByDate = new Map<string, number>();
   const clicksByDate = new Map<string, number>();
+  const hasClicksByDate = new Set<string>();
   const leadsByDate = new Map<string, number>();
   const regsByDate = new Map<string, number>();
   const attByDate = new Map<string, number>();
@@ -1106,7 +1279,10 @@ export function computeActiveTrendSeries(params: {
     const d = r.reporting_date;
     spendByDate.set(d, (spendByDate.get(d) ?? 0) + (r.net_spend_inr ?? 0));
     impByDate.set(d, (impByDate.get(d) ?? 0) + (r.impressions ?? 0));
-    clicksByDate.set(d, (clicksByDate.get(d) ?? 0) + (r.clicks ?? 0));
+    if (r.clicks !== null) {
+      hasClicksByDate.add(d);
+      clicksByDate.set(d, (clicksByDate.get(d) ?? 0) + r.clicks);
+    }
     leadsByDate.set(d, (leadsByDate.get(d) ?? 0) + (r.new_leads ?? 0));
     regsByDate.set(d, (regsByDate.get(d) ?? 0) + (r.new_registrations ?? 0));
     attByDate.set(d, (attByDate.get(d) ?? 0) + (r.new_verified_attendees ?? 0));
@@ -1114,11 +1290,18 @@ export function computeActiveTrendSeries(params: {
 
   for (const row of active.dailyMarketing) {
     if (row.activity_date > effectiveEnd || !matchingCids.has(row.campaign_id)) continue;
-    if (aggKeySet.has(`${row.campaign_id}::${row.activity_date}`)) continue;
+    const k = `${row.campaign_id}::${row.activity_date}`;
     const d = row.activity_date;
-    spendByDate.set(d, (spendByDate.get(d) ?? 0) + row.marketing_spend_inr);
-    impByDate.set(d, (impByDate.get(d) ?? 0) + row.impressions);
-    clicksByDate.set(d, (clicksByDate.get(d) ?? 0) + row.clicks);
+    if (!aggSpendKeys.has(k)) {
+      spendByDate.set(d, (spendByDate.get(d) ?? 0) + row.marketing_spend_inr);
+    }
+    if (!aggImpKeys.has(k)) {
+      impByDate.set(d, (impByDate.get(d) ?? 0) + row.impressions);
+    }
+    if (!aggClicksKeys.has(k)) {
+      hasClicksByDate.add(d);
+      clicksByDate.set(d, (clicksByDate.get(d) ?? 0) + row.clicks);
+    }
   }
 
   // Build buckets
@@ -1163,6 +1346,7 @@ export function computeActiveTrendSeries(params: {
   let cumSpend = 0;
   let cumImp = 0;
   let cumClicks = 0;
+  let cumHasClicks = false;
   let cumLeads = 0;
   let cumRegs = 0;
   let cumAtt = 0;
@@ -1171,6 +1355,7 @@ export function computeActiveTrendSeries(params: {
     let bSpend = 0;
     let bImp = 0;
     let bClicks = 0;
+    let bHasClicks = false;
     let bLeads = 0;
     let bRegs = 0;
     let bAtt = 0;
@@ -1179,6 +1364,7 @@ export function computeActiveTrendSeries(params: {
     while (d <= b.endDate) {
       bSpend += spendByDate.get(d) ?? 0;
       bImp += impByDate.get(d) ?? 0;
+      if (hasClicksByDate.has(d)) bHasClicks = true;
       bClicks += clicksByDate.get(d) ?? 0;
       bLeads += leadsByDate.get(d) ?? 0;
       bRegs += regsByDate.get(d) ?? 0;
@@ -1188,6 +1374,7 @@ export function computeActiveTrendSeries(params: {
 
     cumSpend += bSpend;
     cumImp += bImp;
+    if (bHasClicks) cumHasClicks = true;
     cumClicks += bClicks;
     cumLeads += bLeads;
     cumRegs += bRegs;
@@ -1237,16 +1424,17 @@ export function computeActiveTrendSeries(params: {
       return { ...b, value: val, numerator: val, denominator: 1, status: 'ok', reason: null };
     }
     if (metric === 'ctr') {
+      const hasNum = useCum ? cumHasClicks : bHasClicks;
       const num = useCum ? cumClicks : bClicks;
       const den = useCum ? cumImp : bImp;
-      if (den <= 0) {
+      if (!hasNum || den <= 0) {
         return {
           ...b,
           value: null,
           numerator: num,
           denominator: den,
           status: 'unavailable',
-          reason: 'Zero impressions in period.',
+          reason: !hasNum ? 'Clicks not recorded in period.' : 'Zero impressions in period.',
         };
       }
       return {

@@ -7,9 +7,10 @@ import {
 import { DEFAULT_BENCHMARK_DATASET, createInitialState } from '../data/seedData';
 import type { ActiveCampaignDataset } from '../types/dataFoundation';
 import {
-  createActiveCampaign,
   computeActiveCampaignOverview,
+  computeActiveInsights,
   computeActiveTrendSeries,
+  createActiveCampaign,
   syncSupportedExperimentSnapshots,
   updateActiveCampaign,
   upsertActiveCampaignObservation,
@@ -425,4 +426,207 @@ test('C15 & C16: Aggregate-only vs granular authoritative reconciliation without
     tasks: state.tasks,
   });
   assert.equal(sim.optimisation.feasible, true);
+});
+
+test('DATA-03: Missing numerators return unavailable (null + reason) without false underperformance, while explicit 0 with valid denominator returns 0%', () => {
+  const base = createSimulatedActiveCampaign(DEFAULT_BENCHMARK_DATASET.id);
+  // Start with a fresh campaign with no prior observations
+  const created = createActiveCampaign(base, {
+    campaignName: 'Missing vs Zero Probe',
+    channel: 'Search',
+    ownerName: 'Dev',
+    startDate: '2026-03-10',
+    deadline: '2026-04-15',
+    status: 'Running',
+    plannedBudgetInr: 20_000,
+    registrationTarget: 100,
+    attendanceTarget: 80,
+  });
+  assert.equal(created.ok, true);
+  const cid = created.createdCampaign!.campaign_id;
+
+  // Missing numerators: 1,000 impressions + null clicks, 100 leads + null regs, null conf, null att
+  const missingObs = upsertActiveCampaignObservation(created.nextActive, {
+    campaignId: cid,
+    reportingDate: '2026-03-10',
+    netSpendInr: 5_000,
+    impressions: 1_000,
+    clicks: null,
+    reportedReach: null,
+    newLeads: 100,
+    newRegistrations: null,
+    confirmedCountEod: null,
+    newVerifiedAttendees: null,
+  });
+  assert.equal(missingObs.ok, true);
+
+  const ovMissing = computeActiveCampaignOverview(missingObs.nextActive);
+  const rowMissing = ovMissing.rows.find((r) => r.campaignId === cid)!;
+  assert.equal(rowMissing.ctrPct.status, 'unavailable');
+  assert.equal(rowMissing.ctrPct.value, null);
+  assert.ok(rowMissing.ctrPct.reason);
+  assert.equal(rowMissing.leadToRegPct.status, 'unavailable');
+  assert.equal(rowMissing.leadToRegPct.value, null);
+  assert.ok(rowMissing.leadToRegPct.reason);
+  assert.equal(rowMissing.regToConfirmPct.status, 'unavailable');
+  assert.equal(rowMissing.regToConfirmPct.value, null);
+  assert.equal(rowMissing.confirmToAttendPct.status, 'unavailable');
+  assert.equal(rowMissing.confirmToAttendPct.value, null);
+  assert.equal(rowMissing.registrationProgressPct.status, 'unavailable');
+  assert.equal(rowMissing.registrationProgressPct.value, null);
+
+  // No false underperformance insights triggered for the missing-numerator campaign
+  const insightsMissing = computeActiveInsights(ovMissing);
+  assert.equal(
+    insightsMissing.some((i) => i.title.includes('Missing vs Zero Probe')),
+    false
+  );
+
+  // Explicit 0 numerator with valid positive denominator -> 0% (status === 'ok', value === 0)
+  const explicitZero = upsertActiveCampaignObservation(created.nextActive, {
+    campaignId: cid,
+    reportingDate: '2026-03-10',
+    netSpendInr: 5_000,
+    impressions: 1_000,
+    clicks: 0,
+    reportedReach: null,
+    newLeads: 100,
+    newRegistrations: 0,
+    confirmedCountEod: null,
+    newVerifiedAttendees: null,
+  });
+  assert.equal(explicitZero.ok, true);
+  const ovZero = computeActiveCampaignOverview(explicitZero.nextActive);
+  const rowZero = ovZero.rows.find((r) => r.campaignId === cid)!;
+  assert.equal(rowZero.ctrPct.status, 'ok');
+  assert.equal(rowZero.ctrPct.value, 0);
+  assert.equal(rowZero.leadToRegPct.status, 'ok');
+  assert.equal(rowZero.leadToRegPct.value, 0);
+  assert.equal(rowZero.cprInr.status, 'unavailable');
+  assert.equal(rowZero.cprInr.value, null);
+});
+
+test('CAM-01: Partial spend-only aggregate edit preserves granular leads/registrations and merges at the metric level', () => {
+  const base = createSimulatedActiveCampaign(DEFAULT_BENCHMARK_DATASET.id);
+  const created = createActiveCampaign(base, {
+    campaignName: 'Granular + Partial Spend',
+    channel: 'Partnerships',
+    ownerName: 'Rohan',
+    startDate: '2026-03-10',
+    deadline: '2026-04-15',
+    status: 'Running',
+    plannedBudgetInr: 50_000,
+    registrationTarget: 100,
+    attendanceTarget: 80,
+  });
+  assert.equal(created.ok, true);
+  const cid = created.createdCampaign!.campaign_id;
+
+  // Seed granular records on 2026-03-14: dailyMarketing + 100 leads + 60 registrations
+  let active = mutateActiveCampaign(created.nextActive, {
+    type: 'upsert_daily_marketing',
+    record: {
+      activity_id: 'CAM01-DM-1',
+      campaign_id: cid,
+      activity_date: '2026-03-14',
+      impressions: 10_000,
+      clicks: 250,
+      reported_reach: 8_000,
+      landing_page_sessions: 200,
+      registration_starts: 80,
+      marketing_spend_inr: 4_000,
+      platform: 'Partner Portal',
+    },
+  }).nextActive;
+
+  const people = Array.from({ length: 100 }, (_, i) => ({
+    person_id: `CAM01-P-${i}`,
+    person_name: `Person ${i}`,
+    person_type: 'external',
+    first_seen_at: '2026-03-14T10:00:00+05:30',
+    first_touch_channel: 'Partnerships',
+    first_touch_source: 'partner',
+    first_campaign_id: cid,
+    first_campaign_name: 'Granular + Partial Spend',
+    owner_name: 'Rohan',
+    owner_id: 'OWN-ROHAN',
+    provenance: 'user_observed' as const,
+  }));
+  const regs = Array.from({ length: 60 }, (_, i) => ({
+    registration_id: `CAM01-R-${i}`,
+    person_id: `CAM01-P-${i}`,
+    person_name: `Person ${i}`,
+    campaign_id: cid,
+    campaign_name: 'Granular + Partial Spend',
+    owner_name: 'Rohan',
+    owner_id: 'OWN-ROHAN',
+    registered_at: '2026-03-14T12:00:00+05:30',
+    latest_status: 'confirmed',
+    provenance: 'user_observed' as const,
+  }));
+  active = {
+    ...active,
+    people: [...active.people, ...people],
+    registrations: [...active.registrations, ...regs],
+  };
+
+  const summaryBefore = computeActiveCampaignSummary(active);
+
+  // Add a spend-only aggregate observation on the SAME (campaignId, date)
+  const partialSpend = upsertActiveCampaignObservation(active, {
+    campaignId: cid,
+    reportingDate: '2026-03-14',
+    netSpendInr: 7_500,
+    impressions: null,
+    clicks: null,
+    reportedReach: null,
+    newLeads: null,
+    newRegistrations: null,
+    confirmedCountEod: null,
+    newVerifiedAttendees: null,
+  });
+  assert.equal(partialSpend.ok, true);
+
+  const ov = computeActiveCampaignOverview(partialSpend.nextActive);
+  const row = ov.rows.find((r) => r.campaignId === cid)!;
+  assert.equal(row.actualSpendInr, 7_500);
+  assert.equal(row.identifiedLeads, 100);
+  assert.equal(row.registrations, 60);
+  assert.equal(row.impressions, 10_000);
+  assert.equal(row.clicks, 250);
+
+  const summaryAfter = computeActiveCampaignSummary(partialSpend.nextActive);
+  assert.equal(
+    summaryAfter.netMarketingSpendInr - summaryBefore.netMarketingSpendInr,
+    3_500
+  );
+  assert.equal(
+    summaryAfter.campaignIdentifiedExternalPeople,
+    summaryBefore.campaignIdentifiedExternalPeople
+  );
+  assert.equal(
+    summaryAfter.uniqueRegisteredExternalPeople,
+    summaryBefore.uniqueRegisteredExternalPeople
+  );
+
+  // Also test partial aggregate update on an existing aggregate date (ACT-CMP-02 on 2026-03-10)
+  const aggOnlySpendEdit = upsertActiveCampaignObservation(partialSpend.nextActive, {
+    campaignId: 'ACT-CMP-02',
+    reportingDate: '2026-03-10',
+    netSpendInr: 15_000,
+    impressions: null,
+    clicks: null,
+    reportedReach: null,
+    newLeads: null,
+    newRegistrations: null,
+    confirmedCountEod: null,
+    newVerifiedAttendees: null,
+  });
+  assert.equal(aggOnlySpendEdit.ok, true);
+  const paidRow = computeActiveCampaignOverview(aggOnlySpendEdit.nextActive).rows.find(
+    (r) => r.campaignId === 'ACT-CMP-02'
+  )!;
+  assert.equal(paidRow.actualSpendInr, 35_000); // 15k + 20k
+  assert.equal(paidRow.identifiedLeads, 430); // 150 + 280 preserved!
+  assert.equal(paidRow.registrations, 270); // 100 + 170 preserved!
 });

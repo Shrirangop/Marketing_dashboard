@@ -1,7 +1,7 @@
 import { handleCopilotTurn } from '../../src/server/copilotEndpoint.js';
 import type { CopilotTurnRequest } from '../../src/types/copilot.js';
 
-const MAX_BODY_BYTES = 512 * 1024;
+const MAX_BODY_BYTES = 512 * 1024; // 512 KB cap matching copilotMiddleware.ts
 const JSON_HEADERS = { 'Cache-Control': 'no-store' };
 
 export async function POST(request: Request): Promise<Response> {

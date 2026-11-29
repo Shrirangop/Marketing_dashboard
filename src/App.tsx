@@ -377,57 +377,75 @@ export default function App() {
     }));
   };
 
-  const handleRestoreOptimal = () => {
-    setState((prev) => {
-      const clearedLocks = Object.fromEntries(
-        Object.keys(prev.budgetSettings.lockedChannels).map((id) => [id, false])
-      );
-      const nextSettings: BudgetModelSettings = {
+  const handleRestoreOptimal = (): { ok: boolean; reason?: string } => {
+    const clearedLocks = Object.fromEntries(
+      Object.keys(state.budgetSettings.lockedChannels).map((id) => [id, false])
+    );
+    const marketingBudget = Math.max(
+      0,
+      state.budgetSettings.totalBudget - state.budgetSettings.reserve
+    );
+    const opt = solveOptimalAllocation({
+      dataset: activeBenchmarkDataset,
+      marketingBudget,
+      haloPct: state.budgetSettings.haloPct,
+      elasticities: state.budgetSettings.elasticities,
+      lockedChannels: clearedLocks,
+      currentAllocations: state.channelBudgets,
+      leadCaps: state.operationalAssumptions.channelLeadCaps,
+      enforceLeadCaps: state.operationalAssumptions.enforceLeadCaps,
+      roundToRupees: true,
+    });
+    if (!opt.feasible) {
+      return {
+        ok: false,
+        reason:
+          opt.infeasibilityReason ??
+          opt.unsupportedReason ??
+          'Current budget and constraints are infeasible.',
+      };
+    }
+    setState((prev) => ({
+      ...prev,
+      budgetSettings: {
         ...prev.budgetSettings,
         lockedChannels: clearedLocks,
-      };
-      const marketingBudget = Math.max(0, nextSettings.totalBudget - nextSettings.reserve);
-      const opt = solveOptimalAllocation({
-        dataset: activeBenchmarkDataset,
-        marketingBudget,
-        haloPct: nextSettings.haloPct,
-        elasticities: nextSettings.elasticities,
-        lockedChannels: clearedLocks,
-        currentAllocations: prev.channelBudgets,
-        leadCaps: prev.operationalAssumptions.channelLeadCaps,
-        enforceLeadCaps: prev.operationalAssumptions.enforceLeadCaps,
-        roundToRupees: true,
-      });
-      return {
-        ...prev,
-        budgetSettings: nextSettings,
-        channelBudgets: opt.feasible ? opt.allocations : prev.channelBudgets,
-      };
-    });
+      },
+      channelBudgets: opt.allocations,
+    }));
+    return { ok: true };
   };
 
-  const handleReoptimiseRemaining = () => {
-    setState((prev) => {
-      const marketingBudget = Math.max(
-        0,
-        prev.budgetSettings.totalBudget - prev.budgetSettings.reserve
-      );
-      const opt = solveOptimalAllocation({
-        dataset: activeBenchmarkDataset,
-        marketingBudget,
-        haloPct: prev.budgetSettings.haloPct,
-        elasticities: prev.budgetSettings.elasticities,
-        lockedChannels: prev.budgetSettings.lockedChannels,
-        currentAllocations: prev.channelBudgets,
-        leadCaps: prev.operationalAssumptions.channelLeadCaps,
-        enforceLeadCaps: prev.operationalAssumptions.enforceLeadCaps,
-        roundToRupees: true,
-      });
-      return {
-        ...prev,
-        channelBudgets: opt.feasible ? opt.allocations : prev.channelBudgets,
-      };
+  const handleReoptimiseRemaining = (): { ok: boolean; reason?: string } => {
+    const marketingBudget = Math.max(
+      0,
+      state.budgetSettings.totalBudget - state.budgetSettings.reserve
+    );
+    const opt = solveOptimalAllocation({
+      dataset: activeBenchmarkDataset,
+      marketingBudget,
+      haloPct: state.budgetSettings.haloPct,
+      elasticities: state.budgetSettings.elasticities,
+      lockedChannels: state.budgetSettings.lockedChannels,
+      currentAllocations: state.channelBudgets,
+      leadCaps: state.operationalAssumptions.channelLeadCaps,
+      enforceLeadCaps: state.operationalAssumptions.enforceLeadCaps,
+      roundToRupees: true,
     });
+    if (!opt.feasible) {
+      return {
+        ok: false,
+        reason:
+          opt.infeasibilityReason ??
+          opt.unsupportedReason ??
+          'Current budget and constraints are infeasible.',
+      };
+    }
+    setState((prev) => ({
+      ...prev,
+      channelBudgets: opt.allocations,
+    }));
+    return { ok: true };
   };
 
   const handleUpdateOperationalAssumptions = (nextOps: OperationalAssumptions) => {

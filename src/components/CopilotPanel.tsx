@@ -583,27 +583,71 @@ export function CopilotPanel({
     };
 
     const historyForRequest = messages
-      .filter((m) => !m.error && !m.id.startsWith('sys-switch-'))
-      .map((m) => ({ role: m.role, content: m.content }));
+      .filter((m) => !m.error)
+      .map((m) => ({
+        role: m.role,
+        content:
+          m.id.startsWith('sys-switch-') || !m.datasetName
+            ? m.content
+            : `[Dataset: ${m.datasetName}] ${m.content}`,
+      }));
 
     setMessages((prev) => [...prev, userMsg]);
     setInputText('');
     setIsSending(true);
     setProgressLabel('Connecting to Growth Analyst Copilot...');
 
-    const res = await runCopilotQuestion({
-      userMessage: trimmed,
-      history: historyForRequest,
-      getSnapshot,
-      provider: activeProviderAndModel.provider,
-      model: activeProviderAndModel.model,
-      onStepProgress: setProgressLabel,
-    });
+    try {
+      const res = await runCopilotQuestion({
+        userMessage: trimmed,
+        history: historyForRequest,
+        getSnapshot,
+        provider: activeProviderAndModel.provider,
+        model: activeProviderAndModel.model,
+        onStepProgress: setProgressLabel,
+      });
 
-    setIsSending(false);
-    setProgressLabel('');
+      if (!res.ok) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `err-${Date.now()}`,
+            role: 'assistant',
+            content: '',
+            createdAt: new Date().toISOString(),
+            datasetId: activeDatasetId,
+            datasetName: activeDatasetName,
+            toolTraces: res.toolTraces,
+            sources: res.sources,
+            error: res.error ?? {
+              code: 'UNKNOWN_ERROR',
+              message: 'Copilot failed to complete the request.',
+              retryable: true,
+            },
+          },
+        ]);
+        return;
+      }
 
-    if (!res.ok) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `asst-${Date.now()}`,
+          role: 'assistant',
+          content: res.answer ?? '',
+          createdAt: new Date().toISOString(),
+          datasetId: activeDatasetId,
+          datasetName: activeDatasetName,
+          provider: res.provider,
+          model: res.model,
+          keySlot: res.keySlot,
+          fallbackUsed: res.fallbackUsed,
+          toolTraces: res.toolTraces,
+          sources: res.sources,
+          taskDrafts: res.taskDrafts,
+        },
+      ]);
+    } catch (err) {
       setMessages((prev) => [
         ...prev,
         {
@@ -613,36 +657,20 @@ export function CopilotPanel({
           createdAt: new Date().toISOString(),
           datasetId: activeDatasetId,
           datasetName: activeDatasetName,
-          toolTraces: res.toolTraces,
-          sources: res.sources,
-          error: res.error ?? {
-            code: 'UNKNOWN_ERROR',
-            message: 'Copilot failed to complete the request.',
+          error: {
+            code: 'UNEXPECTED_COPILOT_ERROR',
+            message:
+              err instanceof Error
+                ? `Copilot hit an unexpected error (${err.message}). Please retry.`
+                : 'Copilot hit an unexpected error. Please retry.',
             retryable: true,
           },
         },
       ]);
-      return;
+    } finally {
+      setIsSending(false);
+      setProgressLabel('');
     }
-
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: `asst-${Date.now()}`,
-        role: 'assistant',
-        content: res.answer ?? '',
-        createdAt: new Date().toISOString(),
-        datasetId: activeDatasetId,
-        datasetName: activeDatasetName,
-        provider: res.provider,
-        model: res.model,
-        keySlot: res.keySlot,
-        fallbackUsed: res.fallbackUsed,
-        toolTraces: res.toolTraces,
-        sources: res.sources,
-        taskDrafts: res.taskDrafts,
-      },
-    ]);
   };
 
   const handleRetryFailed = (errMsgIndex: number) => {
