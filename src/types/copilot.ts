@@ -66,8 +66,10 @@ export const ALLOWED_COPILOT_TOOLS: ReadonlySet<CopilotToolName> = new Set([
 export interface CopilotDatasetDescriptor {
   datasetId: string;
   eventName: string;
+  sourceLabel?: string;
   isProtectedOriginal: boolean;
   provenance: DataProvenance;
+  provenanceNote?: string;
   historyStart: string;
   historyEnd: string;
   eventStart: string;

@@ -1,3 +1,4 @@
+import { HISTORICAL_SYNTHETIC_FIDELITY_LABEL } from '../data/originalWorkbookFixture';
 import { DEFAULT_BENCHMARK_DATASET } from '../data/seedData';
 import {
   ALLOWED_COPILOT_TOOLS,
@@ -238,6 +239,18 @@ function collectKnownOwners(
   return Array.from(set).sort((a, b) => a.localeCompare(b));
 }
 
+function getDatasetProvenanceNote(provenance: DataProvenance): string | undefined {
+  return provenance === 'supplied_historical_synthetic'
+    ? HISTORICAL_SYNTHETIC_FIDELITY_LABEL
+    : undefined;
+}
+
+function formatSourceProvenanceTag(provenance: DataProvenance): string {
+  return provenance === 'supplied_historical_synthetic'
+    ? HISTORICAL_SYNTHETIC_FIDELITY_LABEL
+    : provenance;
+}
+
 export function buildCopilotClientContext(
   snapshot: CopilotWorkspaceSnapshot
 ): CopilotClientContext {
@@ -252,11 +265,14 @@ export function buildCopilotClientContext(
   const availableDatasets: CopilotDatasetDescriptor[] = Object.values(snapshot.datasetsById).map(
     (ds) => {
       const dsTz = ds.event.timezone || 'Asia/Kolkata';
+      const provenanceNote = getDatasetProvenanceNote(ds.provenance);
       return {
         datasetId: ds.datasetId,
         eventName: ds.event.event_name,
+        sourceLabel: ds.sourceLabel,
         isProtectedOriginal: ds.isProtectedOriginal,
         provenance: ds.provenance,
+        ...(provenanceNote ? { provenanceNote } : {}),
         historyStart: extractLocalDateInTimeZone(ds.event.history_start, dsTz),
         historyEnd: extractLocalDateInTimeZone(ds.event.history_end, dsTz),
         eventStart: extractLocalDateInTimeZone(ds.event.event_starts_at, dsTz),
@@ -348,6 +364,7 @@ function execResolveContext(
     snapshot.asOfDateByDatasetId[ds.datasetId] ??
     extractLocalDateInTimeZone(ds.event.history_end, tz);
   const projectScenarios = snapshot.savedScenarios.filter((s) => s.datasetId === ds.datasetId);
+  const provenanceNote = getDatasetProvenanceNote(ds.provenance);
 
   return {
     ok: true,
@@ -357,8 +374,10 @@ function execResolveContext(
       resolvedDataset: {
         datasetId: ds.datasetId,
         eventName: ds.event.event_name,
+        sourceLabel: ds.sourceLabel,
         isProtectedOriginal: ds.isProtectedOriginal,
         provenance: ds.provenance,
+        ...(provenanceNote ? { provenanceNote } : {}),
         historyStart: extractLocalDateInTimeZone(ds.event.history_start, tz),
         historyEnd: extractLocalDateInTimeZone(ds.event.history_end, tz),
         eventStart: extractLocalDateInTimeZone(ds.event.event_starts_at, tz),
@@ -423,8 +442,14 @@ function execResolveContext(
         'Reported reach is non-deduplicated platform sum; cannot be deduplicated across days/campaigns.',
       ],
     },
-    sources: [`Context (${ds.event.event_name} · ${ds.datasetId})`],
-    summary: `Resolved context for ${ds.event.event_name} (${snapshot.datasetMode}, as-of ${asOfDate}).`,
+    sources: [
+      provenanceNote
+        ? `Context (${ds.event.event_name} · ${ds.datasetId} — ${provenanceNote})`
+        : `Context (${ds.event.event_name} · ${ds.datasetId})`,
+    ],
+    summary: provenanceNote
+      ? `Resolved context for ${ds.event.event_name} (${snapshot.datasetMode}, as-of ${asOfDate}; ${provenanceNote}).`
+      : `Resolved context for ${ds.event.event_name} (${snapshot.datasetMode}, as-of ${asOfDate}).`,
   };
 }
 
@@ -1317,6 +1342,9 @@ function execQueryRecords(
       datasetId: dataset.datasetId,
       eventName: dataset.event.event_name,
       provenance: dataset.provenance,
+      ...(getDatasetProvenanceNote(dataset.provenance)
+        ? { provenanceNote: getDatasetProvenanceNote(dataset.provenance) }
+        : {}),
       timezone: tz,
       historyStart,
       historyEnd,
@@ -1388,7 +1416,9 @@ function execQueryRecords(
       ],
     },
     sources: [
-      `${dataset.event.event_name} workbook (${dataset.provenance}, cutoff ${asOfDate}${
+      `${dataset.event.event_name} workbook (${formatSourceProvenanceTag(
+        dataset.provenance
+      )}, cutoff ${asOfDate}${
         chRes.resolvedChannel ? `, channel: ${chRes.resolvedChannel}` : ''
       })`,
     ],
@@ -1577,6 +1607,9 @@ function execCalculateKpiFunnel(
       datasetId: analysis.datasetId,
       eventName: analysis.eventName,
       provenance: analysis.provenance,
+      ...(getDatasetProvenanceNote(analysis.provenance)
+        ? { provenanceNote: getDatasetProvenanceNote(analysis.provenance) }
+        : {}),
       asOfDate: analysis.asOfDate,
       eventStage: analysis.eventStage,
       selectedChannel: analysis.selectedChannel ?? 'All Channels',
@@ -1672,7 +1705,9 @@ function execCalculateKpiFunnel(
       weeklyCprPoints: weeklyCpr?.points.slice(-8) ?? undefined,
     },
     sources: [
-      `${analysis.eventName} workbook (${analysis.provenance}, as of ${analysis.asOfDate}, scope: ${
+      `${analysis.eventName} workbook (${formatSourceProvenanceTag(
+        analysis.provenance
+      )}, as of ${analysis.asOfDate}, scope: ${
         analysis.selectedChannel ?? 'All Channels'
       })`,
     ],
@@ -1762,7 +1797,11 @@ function execComparePerformance(
             snapB.headline.verifiedExternalAttendance - snapA.headline.verifiedExternalAttendance,
         },
       },
-      sources: [`${dataset.event.event_name} (${dateA} vs ${dateB})`],
+      sources: [
+        `${dataset.event.event_name} (${formatSourceProvenanceTag(
+          dataset.provenance
+        )}, ${dateA} vs ${dateB})`,
+      ],
       summary: `Compared ${dataset.event.event_name} as of ${dateA} vs ${dateB}.`,
     };
   }
@@ -1864,7 +1903,11 @@ function execComparePerformance(
       caveat:
         'Channel attribution uses first-campaign touch on external people; walk-ins are excluded from channel totals.',
     },
-    sources: [`${analysis.eventName} channels (${analysis.asOfDate})`],
+    sources: [
+      `${analysis.eventName} channels (${formatSourceProvenanceTag(
+        analysis.provenance
+      )}, ${analysis.asOfDate})`,
+    ],
     summary: `Compared ${rows.length} channel(s) in ${analysis.eventName} as of ${analysis.asOfDate}.`,
   };
 }

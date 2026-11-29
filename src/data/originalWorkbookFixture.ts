@@ -18,6 +18,9 @@ import {
 
 const TZ = '+05:30';
 
+export const HISTORICAL_SYNTHETIC_FIDELITY_LABEL =
+  'Reconstructed from workbook channel totals; row-level details are synthetic';
+
 interface ChannelAllocationSpec {
   campaignId: string;
   campaignName: string;
@@ -517,7 +520,7 @@ function buildOriginalProtectedDataset(): NormalizedWorkbookDataset {
   return {
     datasetId: DEFAULT_BENCHMARK_DATASET.id,
     eventId: 'hist_campusfest_2025',
-    sourceLabel: 'Attendee Dataset.xlsx (Protected Original)',
+    sourceLabel: HISTORICAL_SYNTHETIC_FIDELITY_LABEL,
     isProtectedOriginal: true,
     isReadOnly: true,
     provenance: 'supplied_historical_synthetic',
