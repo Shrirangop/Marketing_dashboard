@@ -9,11 +9,11 @@ import {
   Database,
   Loader2,
   Maximize2,
+  MessageSquare,
   Minimize2,
   Plus,
   RefreshCw,
   Send,
-  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -750,15 +750,15 @@ export function CopilotPanel({
         {/* Top Header */}
         <header className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0 bg-white">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="w-7 h-7 rounded-md bg-[#1D4ED8]/10 text-[#1D4ED8] flex items-center justify-center shrink-0">
-              <Sparkles className="w-4 h-4" />
+            <div className="w-7 h-7 rounded-md bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
+              <MessageSquare className="w-4 h-4" />
             </div>
             <div className="min-w-0">
               <h2 className="font-display text-sm font-semibold text-slate-900 truncate">
-                AI Growth Analyst &amp; Copilot
+                Growth Copilot
               </h2>
               <div className="text-[11px] text-slate-500 truncate">
-                Tool-grounded · Read-only planner · Free-tier ₹0
+                Read-only workspace analyst
               </div>
             </div>
           </div>
@@ -882,8 +882,8 @@ export function CopilotPanel({
               </div>
 
               <div>
-                <div className="text-[11px] font-medium text-slate-500 uppercase tracking-wider mb-2">
-                  Suggested Starter Questions
+                <div className="text-xs font-medium text-slate-600 mb-2">
+                  Starter questions
                 </div>
                 <div className="grid grid-cols-1 gap-2">
                   {STARTER_QUESTIONS.map((q) => (

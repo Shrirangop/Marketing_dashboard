@@ -281,7 +281,7 @@ export function BudgetSimulatorView({
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 border-b border-slate-200">
         <div>
           <h2 className="font-display text-xl font-bold tracking-tight text-slate-900">
-            Mumbai 2026 Budget Optimiser &amp; Growth Simulator
+            Mumbai 2026 Budget Simulator
           </h2>
           <p className="mt-0.5 text-xs text-slate-500">
             Constrained power-law optimiser (0.75x–2.0x bounds) coupled with deterministic operational funnel

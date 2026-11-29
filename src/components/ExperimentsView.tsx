@@ -231,7 +231,7 @@ export function ExperimentsView({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200">
         <div>
           <h2 className="font-display text-xl font-bold tracking-tight text-slate-900">
-            Experiments &amp; Decision Engine
+            Experiments &amp; Decisions
           </h2>
           <p className="mt-0.5 text-xs text-slate-500">
             Record evidence, evaluate KPIs deterministically, decide actions, and link tasks or simulator updates
@@ -580,19 +580,19 @@ export function ExperimentsView({
                 {/* Footer Row */}
                 <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="text-slate-500 space-x-2">
-                    <span>
-                      {exp.measurement.recordedAt
-                        ? `Eval: ${new Date(exp.measurement.recordedAt).toLocaleDateString()}`
-                        : 'Not evaluated'}
-                    </span>
+                    {exp.measurement.recordedAt && (
+                      <span>
+                        Eval: {new Date(exp.measurement.recordedAt).toLocaleDateString()}
+                      </span>
+                    )}
                     {exp.latestDecision && (
                       <span className="font-medium text-slate-700">
-                        · Decided: {exp.latestDecision.action}
+                        {exp.measurement.recordedAt ? '· ' : ''}Decided: {exp.latestDecision.action}
                       </span>
                     )}
                     {linkedCount > 0 && (
                       <span className="font-mono-num text-slate-600">
-                        · {linkedCount} task{linkedCount > 1 ? 's' : ''}
+                        {exp.measurement.recordedAt || exp.latestDecision ? '· ' : ''}{linkedCount} task{linkedCount > 1 ? 's' : ''}
                       </span>
                     )}
                   </div>
