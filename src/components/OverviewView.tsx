@@ -211,8 +211,8 @@ export function OverviewView({
         </div>
       </div>
 
-      {/* Primary KPI Strip */}
-      <section aria-label="2026 Planning Model Forecast" className="space-y-3.5">
+      {/* Primary KPI Strip + Live Campaign Actuals */}
+      <section aria-label="2026 Planning Model Forecast and Live Campaign Actuals" className="space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-display text-sm font-semibold text-slate-900">
             {isPlan ? '2026 Planning Model (assumptions)' : 'Historical Baseline KPIs'}
@@ -474,6 +474,70 @@ export function OverviewView({
           </div>
         </div>
         </div>
+        {isPlan && activeCampaignSummary && (
+          <aside
+            aria-label="Live campaign actuals"
+            className="bg-slate-50 border border-slate-200 border-l-4 border-l-slate-700 rounded-md px-4 py-3.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-200/80">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold text-slate-900">
+                  Live campaign actuals
+                </span>
+                <span className="text-[11px] font-medium text-[#B45309]">
+                  · {activeCampaignSummary.isSimulated ? 'Simulated' : 'Observed'}
+                </span>
+              </div>
+              <div className="flex items-center gap-3 text-xs">
+                <span className="text-slate-500 hidden sm:inline">Updates from Campaigns</span>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('campaigns')}
+                  className="text-[#1D4ED8] font-medium hover:underline"
+                >
+                  Edit in Campaigns →
+                </button>
+              </div>
+            </div>
+            <dl className="mt-3 grid grid-cols-2 sm:grid-cols-5 gap-4 text-xs">
+              <div>
+                <dt className="text-[11px] text-slate-500">Actual Spend</dt>
+                <dd className="mt-0.5 font-mono-num text-base font-semibold text-slate-900">
+                  {formatINR(activeCampaignSummary.netMarketingSpendInr)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-slate-500">Leads</dt>
+                <dd className="mt-0.5 font-mono-num text-base font-semibold text-slate-900">
+                  {formatNumber(activeCampaignSummary.campaignIdentifiedExternalPeople)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-slate-500">Registrations</dt>
+                <dd className="mt-0.5 font-mono-num text-base font-semibold text-slate-900">
+                  {formatNumber(activeCampaignSummary.uniqueRegisteredExternalPeople)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-slate-500">Confirmations</dt>
+                <dd className="mt-0.5 font-mono-num text-base font-semibold text-slate-900">
+                  {formatNumber(activeCampaignSummary.currentlyConfirmedExternalPeople)}
+                </dd>
+              </div>
+              <div className="col-span-2 sm:col-span-1">
+                <dt className="text-[11px] text-slate-500">CPR</dt>
+                <dd className="mt-0.5 font-mono-num text-base font-semibold text-slate-900">
+                  {activeCampaignSummary.uniqueRegisteredExternalPeople > 0
+                    ? formatINR(
+                        activeCampaignSummary.netMarketingSpendInr /
+                          activeCampaignSummary.uniqueRegisteredExternalPeople
+                      )
+                    : 'Unavailable'}
+                </dd>
+              </div>
+            </dl>
+          </aside>
+        )}
       </section>
 
       {/* Analytical Split: Funnel Chart + Lift Bridge / Historical Audit */}

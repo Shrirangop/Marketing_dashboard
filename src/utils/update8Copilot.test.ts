@@ -995,6 +995,70 @@ test('Waterfall fallback: Gemini Flash priority -> Gemini keys 1..3 -> Groq keys
     assert.equal(resExplicitLite.provider, 'groq');
     assert.equal(resExplicitLite.fallbackUsed, true);
   }
+
+  // 7. Cross-provider mid-turn continuation (Groq tool call -> Gemini 3.6 Flash fallback) preserves skip_thought_signature_validator
+  const crossProviderAttempts: string[] = [];
+  let sawThoughtSignatureBypass = false;
+  const crossRes = await handleCopilotTurn(
+    {
+      provider: 'auto',
+      clientContext: ctx,
+      history: [],
+      userMessage: 'Identify our biggest funnel bottleneck.',
+      turnSteps: [
+        {
+          provider: 'groq',
+          modelTurnPayload: {
+            role: 'assistant',
+            content: null,
+            tool_calls: [
+              {
+                id: 'tc_groq_1',
+                type: 'function',
+                function: { name: 'calculate_kpi_funnel', arguments: '{"scope":"historical"}' },
+              },
+            ],
+          },
+          calls: [{ id: 'tc_groq_1', name: 'calculate_kpi_funnel', args: { scope: 'historical' } }],
+          results: [
+            {
+              id: 'tc_groq_1',
+              name: 'calculate_kpi_funnel',
+              response: { verifiedExternalAttendance: 2_050 },
+            },
+          ],
+        },
+      ],
+    },
+    {
+      config: {
+        geminiApiKeys: ['gem-k1'],
+        groqApiKeys: ['groq-k1'],
+      },
+      cooldownStore: new Map(),
+      callGemini: async ({ model, contents }) => {
+        crossProviderAttempts.push(`gemini:${model}`);
+        if (model === 'gemini-3.8-flash') {
+          throw new Error('503 UNAVAILABLE');
+        }
+        const modelTurn = contents.find((c) => c.role === 'model');
+        const firstPart = modelTurn?.parts?.[0] as { thoughtSignature?: string } | undefined;
+        sawThoughtSignatureBypass = firstPart?.thoughtSignature === 'skip_thought_signature_validator';
+        return { text: 'Completed via Gemini 3.6 Flash after Groq tool call.' };
+      },
+    }
+  );
+  assert.deepEqual(crossProviderAttempts, [
+    'gemini:gemini-3.8-flash',
+    'gemini:gemini-3.6-flash',
+  ]);
+  assert.equal(sawThoughtSignatureBypass, true);
+  assert.equal(crossRes.kind, 'final');
+  if (crossRes.kind === 'final') {
+    assert.equal(crossRes.provider, 'gemini');
+    assert.equal(crossRes.model, 'gemini-3.6-flash');
+    assert.equal(crossRes.fallbackUsed, true);
+  }
 });
 
 test('AI-04 & AI-06: client request timeout aborts cleanly and tool error returns recoverable failure without committing drafts', async () => {
