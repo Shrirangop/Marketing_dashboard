@@ -8,7 +8,7 @@ import {
   type CopilotTurnRequest,
   type CopilotTurnResponse,
   type CopilotTurnStep,
-} from '../types/copilot';
+} from '../types/copilot.js';
 
 export interface CopilotServerConfig {
   geminiApiKey?: string;
@@ -52,8 +52,8 @@ export interface CopilotEndpointDeps {
 
 const MAX_HISTORY_MESSAGES = 16;
 const MAX_TURN_STEPS = 8;
-const PROVIDER_TIMEOUT_MS = 25_000;
-const QUOTA_COOLDOWN_MS = 60_000; // 60s cooldown on 429/rate-limit
+const PROVIDER_TIMEOUT_MS = 12_000;
+const QUOTA_COOLDOWN_MS = 60_000; // 60s cooldown on 429/rate-limit/503/timeout
 const AUTH_COOLDOWN_MS = 300_000; // 5m cooldown on 401/403 auth errors
 
 // Process-wide cooldown store keyed by "<provider>:<1-based-slot>" (never stores raw API keys)
@@ -547,11 +547,19 @@ function classifyProviderError(err: unknown): {
     return { code: 'AUTH_ERROR', cooldownMs: AUTH_COOLDOWN_MS, message: msg };
   }
   if (
+    lower.includes('503') ||
+    lower.includes('unavailable') ||
+    lower.includes('high demand') ||
+    lower.includes('overloaded')
+  ) {
+    return { code: 'PROVIDER_UNAVAILABLE', cooldownMs: QUOTA_COOLDOWN_MS, message: msg };
+  }
+  if (
     lower.includes('timed out') ||
     lower.includes('timeout') ||
     lower.includes('abort')
   ) {
-    return { code: 'PROVIDER_TIMEOUT', cooldownMs: 15_000, message: msg };
+    return { code: 'PROVIDER_TIMEOUT', cooldownMs: QUOTA_COOLDOWN_MS, message: msg };
   }
   return { code: 'PROVIDER_ERROR', cooldownMs: 15_000, message: msg };
 }
@@ -605,6 +613,7 @@ function buildGeminiContents(
         role: 'model',
         parts: step.calls.map((c) => ({
           functionCall: { id: c.id, name: c.name, args: c.args },
+          thoughtSignature: 'skip_thought_signature_validator',
         })),
       });
     }
@@ -717,7 +726,7 @@ function buildWaterfallCandidates(params: {
           model: groqModel,
           apiKey,
           keySlot,
-          cooldownKey: `groq:${keySlot}`,
+          cooldownKey: `groq:${groqModel}:${keySlot}`,
         });
       });
     } else {
@@ -728,10 +737,24 @@ function buildWaterfallCandidates(params: {
           model: preferredGeminiModel,
           apiKey,
           keySlot,
-          cooldownKey: `gemini:${keySlot}`,
+          cooldownKey: `gemini:${preferredGeminiModel}:${keySlot}`,
         });
       });
     }
+  }
+
+  // Secondary Gemini fallback (gemini-3.6-flash) when auto-routing and primary Gemini/Groq fail or saturate
+  if (!requestedModel && preferredGeminiModel !== 'gemini-3.6-flash') {
+    cfg.geminiKeys.forEach((apiKey, idx) => {
+      const keySlot = idx + 1;
+      allCandidates.push({
+        provider: 'gemini',
+        model: 'gemini-3.6-flash',
+        apiKey,
+        keySlot,
+        cooldownKey: `gemini:gemini-3.6-flash:${keySlot}`,
+      });
+    });
   }
 
   // Try non-cooled-down candidates first, then cooled-down candidates as last-resort recovery

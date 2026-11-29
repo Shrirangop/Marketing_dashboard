@@ -898,4 +898,73 @@ test('Waterfall fallback: Gemini Flash priority -> Gemini keys 1..3 -> Groq keys
   for (const k of ['secret-groq-1', 'secret-groq-2', 'secret-gem-1', 'secret-gem-2', 'secret-gem-3']) {
     assert.equal(failStr.includes(k), false);
   }
+
+  // 5. Cross-provider mid-turn continuation (Groq tool call -> Gemini 3.6 Flash fallback) preserves skip_thought_signature_validator
+  const crossProviderAttempts: string[] = [];
+  let sawThoughtSignatureBypass = false;
+  const crossRes = await handleCopilotTurn(
+    {
+      provider: 'auto',
+      clientContext: ctx,
+      history: [],
+      userMessage: 'Identify our biggest funnel bottleneck.',
+      turnSteps: [
+        {
+          provider: 'groq',
+          modelTurnPayload: {
+            role: 'assistant',
+            content: null,
+            tool_calls: [
+              {
+                id: 'tc_groq_1',
+                type: 'function',
+                function: { name: 'calculate_kpi_funnel', arguments: '{"scope":"historical"}' },
+              },
+            ],
+          },
+          calls: [{ id: 'tc_groq_1', name: 'calculate_kpi_funnel', args: { scope: 'historical' } }],
+          results: [
+            {
+              id: 'tc_groq_1',
+              name: 'calculate_kpi_funnel',
+              response: { verifiedExternalAttendance: 2_050 },
+            },
+          ],
+        },
+      ],
+    },
+    {
+      config: {
+        geminiApiKeys: ['gem-k1'],
+        groqApiKeys: ['groq-k1'],
+      },
+      cooldownStore: new Map(),
+      callGemini: async ({ model, contents }) => {
+        crossProviderAttempts.push(`gemini:${model}`);
+        if (model === 'gemini-3.8-flash') {
+          throw new Error('503 UNAVAILABLE');
+        }
+        const modelTurn = contents.find((c) => c.role === 'model');
+        const firstPart = modelTurn?.parts?.[0] as { thoughtSignature?: string } | undefined;
+        sawThoughtSignatureBypass = firstPart?.thoughtSignature === 'skip_thought_signature_validator';
+        return { text: 'Completed via Gemini 3.6 Flash after Groq tool call.' };
+      },
+      callGroq: async ({ model }) => {
+        crossProviderAttempts.push(`groq:${model}`);
+        throw new Error('429 Rate limit reached on TPM');
+      },
+    }
+  );
+  assert.deepEqual(crossProviderAttempts, [
+    'gemini:gemini-3.8-flash',
+    'groq:openai/gpt-oss-120b',
+    'gemini:gemini-3.6-flash',
+  ]);
+  assert.equal(sawThoughtSignatureBypass, true);
+  assert.equal(crossRes.kind, 'final');
+  if (crossRes.kind === 'final') {
+    assert.equal(crossRes.provider, 'gemini');
+    assert.equal(crossRes.model, 'gemini-3.6-flash');
+    assert.equal(crossRes.fallbackUsed, true);
+  }
 });
