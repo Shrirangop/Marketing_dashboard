@@ -632,8 +632,8 @@ export function ExecutionTrackerView({
                                   </span>
                                 )}
                                 {task.isSimulatedSource && (
-                                  <span className="px-1.5 py-0.5 rounded bg-amber-100 text-[#B45309] font-medium">
-                                    Simulated evidence
+                                  <span className="text-[#B45309] font-medium">
+                                    · Simulated evidence
                                   </span>
                                 )}
                               </div>

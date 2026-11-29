@@ -901,8 +901,8 @@ export function CampaignsView({
                         <span className="font-mono-num">{row.campaignId}</span>
                         <span>· {row.channel}</span>
                         {row.sourceGrain === 'aggregate_only' && (
-                          <span className="px-1 py-0.5 rounded bg-slate-100 text-slate-600">
-                            Aggregate
+                          <span className="text-slate-400">
+                            · Aggregate
                           </span>
                         )}
                       </div>
