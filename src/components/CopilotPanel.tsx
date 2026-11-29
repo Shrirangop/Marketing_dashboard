@@ -583,8 +583,14 @@ export function CopilotPanel({
     };
 
     const historyForRequest = messages
-      .filter((m) => !m.error && !m.id.startsWith('sys-switch-'))
-      .map((m) => ({ role: m.role, content: m.content }));
+      .filter((m) => !m.error)
+      .map((m) => ({
+        role: m.role,
+        content:
+          m.id.startsWith('sys-switch-') || !m.datasetName
+            ? m.content
+            : `[Dataset: ${m.datasetName}] ${m.content}`,
+      }));
 
     setMessages((prev) => [...prev, userMsg]);
     setInputText('');
