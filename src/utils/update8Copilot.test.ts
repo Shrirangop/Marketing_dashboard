@@ -1071,3 +1071,94 @@ test('AI-04 & AI-06: client request timeout aborts cleanly and tool error return
   assert.equal(nextPrompt.ok, true);
   assert.equal(nextPrompt.answer, 'Next prompt succeeded.');
 });
+
+test('Waterfall fallback: Gemini and Groq both return 429 -> OpenRouter answers', async () => {
+  const snap = makeTestSnapshot();
+  const ctx = buildCopilotClientContext(snap);
+
+  const status = getCopilotServerStatus({
+    geminiApiKey: 'gem-k1',
+    groqApiKey: 'groq-k1',
+    openrouterApiKey: 'or-k1',
+  });
+  assert.equal(status.available, true);
+  assert.deepEqual(status.fallbackOrder, ['gemini', 'groq', 'openrouter']);
+
+  const fetchCalls: { url: string; model: string; auth: string | null }[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const body = JSON.parse(String(init?.body ?? '{}')) as { model?: string };
+    const headers = new Headers(init?.headers);
+    fetchCalls.push({
+      url,
+      model: body.model ?? '',
+      auth: headers.get('Authorization'),
+    });
+
+    if (url === 'https://api.groq.com/openai/v1/chat/completions') {
+      return new Response('Too Many Requests', { status: 429 });
+    }
+    if (url === 'https://openrouter.ai/api/v1/chat/completions') {
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                role: 'assistant',
+                content: 'Answered via OpenRouter fallback.',
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  }) as typeof fetch;
+
+  try {
+    const res = await handleCopilotTurn(
+      {
+        provider: 'auto',
+        clientContext: ctx,
+        history: [],
+        userMessage: 'Summarize leads.',
+        turnSteps: [],
+      },
+      {
+        config: {
+          geminiApiKey: 'gem-k1',
+          groqApiKey: 'groq-k1',
+          openrouterApiKey: 'or-k1',
+        },
+        cooldownStore: new Map(),
+        callGemini: async () => {
+          throw new Error('429 RESOURCE_EXHAUSTED');
+        },
+      }
+    );
+
+    assert.deepEqual(fetchCalls, [
+      {
+        url: 'https://api.groq.com/openai/v1/chat/completions',
+        model: 'openai/gpt-oss-120b',
+        auth: 'Bearer groq-k1',
+      },
+      {
+        url: 'https://openrouter.ai/api/v1/chat/completions',
+        model: 'openai/gpt-oss-120b:free',
+        auth: 'Bearer or-k1',
+      },
+    ]);
+    assert.equal(res.kind, 'final');
+    if (res.kind === 'final') {
+      assert.equal(res.provider, 'openrouter');
+      assert.equal(res.model, 'openai/gpt-oss-120b:free');
+      assert.equal(res.fallbackUsed, true);
+      assert.equal(res.answer, 'Answered via OpenRouter fallback.');
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

@@ -8,7 +8,7 @@ import type {
   UserDecisionAction,
 } from './growth';
 
-export type CopilotProviderId = 'gemini' | 'groq';
+export type CopilotProviderId = 'gemini' | 'groq' | 'openrouter' | 'github';
 
 export interface CopilotModelOption {
   id: string;
@@ -46,6 +46,20 @@ export const FREE_TIER_MODEL_CATALOG: CopilotModelOption[] = [
     label: 'GPT-OSS 120B via Groq (Free Tier)',
     contextTokens: 131_072,
     freeTierNotes: 'Groq free plan · sequential tool calling (30 RPM / 1K RPD)',
+  },
+  {
+    id: 'openai/gpt-oss-120b:free',
+    provider: 'openrouter',
+    label: 'GPT-OSS 120B via OpenRouter (Free Tier)',
+    contextTokens: 131_072,
+    freeTierNotes: 'OpenRouter free tier · OpenAI-compatible tool calling',
+  },
+  {
+    id: 'gpt-4o-mini',
+    provider: 'github',
+    label: 'GPT-4o mini via GitHub Models (Free Tier)',
+    contextTokens: 128_000,
+    freeTierNotes: 'GitHub Models free tier · OpenAI-compatible tool calling',
   },
 ];
 
@@ -163,10 +177,14 @@ export interface CopilotServerStatus {
   configuredProviders: {
     gemini: boolean;
     groq: boolean;
+    openrouter?: boolean;
+    github?: boolean;
   };
   keyCounts?: {
     groq: number;
     gemini: number;
+    openrouter?: number;
+    github?: number;
   };
   fallbackOrder?: CopilotProviderId[];
   models: CopilotModelOption[];
