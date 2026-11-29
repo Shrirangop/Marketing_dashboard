@@ -8,7 +8,7 @@ import {
   type CopilotTurnRequest,
   type CopilotTurnResponse,
   type CopilotTurnStep,
-} from '../types/copilot';
+} from '../types/copilot.js';
 
 export interface CopilotServerConfig {
   geminiApiKey?: string;
