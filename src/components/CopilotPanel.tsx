@@ -25,7 +25,6 @@ import type {
 } from '../types/copilot';
 import type { ActiveCampaignMeta } from '../types/dataFoundation';
 import type { DatasetMode, ExecutionTask, Experiment, NavView } from '../types/growth';
-import { HISTORICAL_SYNTHETIC_FIDELITY_LABEL } from '../data/originalWorkbookFixture';
 import { fetchCopilotStatus, runCopilotQuestion } from '../utils/copilotClient';
 import {
   validateAndCommitTaskDraft,
@@ -45,7 +44,6 @@ interface CopilotPanelProps {
   getSnapshot: () => CopilotWorkspaceSnapshot;
   activeDatasetId: string;
   activeDatasetName: string;
-  isHistoricalSynthetic?: boolean;
   datasetMode: DatasetMode;
   activeAsOfDate: string;
   activeScenarioName: string;
@@ -479,7 +477,6 @@ export function CopilotPanel({
   getSnapshot,
   activeDatasetId,
   activeDatasetName,
-  isHistoricalSynthetic = false,
   datasetMode,
   activeAsOfDate,
   activeScenarioName,
@@ -825,18 +822,11 @@ export function CopilotPanel({
             <span className="px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-700">
               Scenario: <span className="font-medium">{activeScenarioName}</span>
             </span>
-            {isHistoricalSynthetic && (
-              <span className="px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-[#B45309] font-medium">
-                {HISTORICAL_SYNTHETIC_FIDELITY_LABEL}
-              </span>
-            )}
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
             <span>
-              {isHistoricalSynthetic
-                ? `Historical fixture: ${HISTORICAL_SYNTHETIC_FIDELITY_LABEL}. Active observations and planning forecasts remain separated.`
-                : 'Historical actuals, active observations, and planning forecasts are clearly separated.'}
+              Historical actuals, active observations, and planning forecasts are clearly separated.
             </span>
             {serverStatus && serverStatus.models.length > 0 && (
               <select

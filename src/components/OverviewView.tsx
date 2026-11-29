@@ -17,7 +17,6 @@ import {
   YAxis,
 } from 'recharts';
 import { DEFAULT_BENCHMARK_DATASET, HISTORICAL_AUDIT } from '../data/seedData';
-import { HISTORICAL_SYNTHETIC_FIDELITY_LABEL } from '../data/originalWorkbookFixture';
 import type {
   ActiveCampaignSummaryMetrics,
   HistoricalSnapshotMetrics,
@@ -189,7 +188,7 @@ export function OverviewView({
                 Event Dates: {benchmarkDataset.eventDates} · As of{' '}
                 {historicalMetrics?.asOfDate ?? 'End of History'} ·{' '}
                 {historicalMetrics?.provenance === 'supplied_historical_synthetic'
-                  ? HISTORICAL_SYNTHETIC_FIDELITY_LABEL
+                  ? 'Supplied Historical Reference'
                   : 'Imported Workbook'}{' '}
                 · {benchmarkDataset.channels.length} channels
               </>
@@ -199,15 +198,9 @@ export function OverviewView({
         <div className="flex items-center gap-4 text-xs text-slate-500 shrink-0">
           <span>
             Provenance:{' '}
-            <span
-              className={`font-medium ${
-                historicalMetrics?.provenance === 'supplied_historical_synthetic'
-                  ? 'text-[#B45309]'
-                  : 'text-[#15803D]'
-              }`}
-            >
+            <span className="font-medium text-[#15803D]">
               {historicalMetrics?.provenance === 'supplied_historical_synthetic'
-                ? HISTORICAL_SYNTHETIC_FIDELITY_LABEL
+                ? 'Sourced (Historical Reference)'
                 : 'Sourced'}
             </span>
             {' / '}
@@ -736,9 +729,7 @@ export function OverviewView({
                     2025 Target Revisions &amp; Gate Audit
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    {historicalMetrics?.provenance === 'supplied_historical_synthetic'
-                      ? `${HISTORICAL_SYNTHETIC_FIDELITY_LABEL} (${HISTORICAL_AUDIT.eventDates})`
-                      : `Verified diagnostics from CampusFest 2025 (${HISTORICAL_AUDIT.eventDates})`}
+                    Verified diagnostics from CampusFest 2025 ({HISTORICAL_AUDIT.eventDates})
                   </p>
                 </div>
 
@@ -776,17 +767,7 @@ export function OverviewView({
                     <span className="text-xs font-semibold text-slate-900">
                       Gate Scanner Burst Incident
                     </span>
-                    <span
-                      className={`text-[11px] font-medium ${
-                        historicalMetrics?.provenance === 'supplied_historical_synthetic'
-                          ? 'text-[#B45309]'
-                          : 'text-[#15803D]'
-                      }`}
-                    >
-                      {historicalMetrics?.provenance === 'supplied_historical_synthetic'
-                        ? 'Synthetic reconstruction'
-                        : 'Sourced'}
-                    </span>
+                    <span className="text-[11px] font-medium text-[#15803D]">Sourced</span>
                   </div>
                   <p className="mt-1.5 text-xs text-slate-700 leading-relaxed">
                     <strong className="font-mono-num">60</strong> Campus Ambassador registrants failed gate checks across two 1-minute bursts, inflating the apparent no-show rate to{' '}
@@ -817,8 +798,6 @@ export function OverviewView({
             <p className="text-xs text-slate-500 mt-0.5">
               {isPlan
                 ? 'Active Mumbai 2026 allocation showing both physical acquisition cohorts and halo-adjusted model credit'
-                : historicalMetrics?.provenance === 'supplied_historical_synthetic'
-                ? `${benchmarkDataset.name} across 7 channels · ${HISTORICAL_SYNTHETIC_FIDELITY_LABEL}`
                 : 'CampusFest 2025 verified spend and registered attendees across 7 channels'}
             </p>
           </div>

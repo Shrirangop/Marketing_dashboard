@@ -24,7 +24,6 @@ import {
   DEFAULT_BENCHMARK_DATASET,
   createDefaultElasticities,
 } from '../data/seedData';
-import { HISTORICAL_SYNTHETIC_FIDELITY_LABEL } from '../data/originalWorkbookFixture';
 import type {
   BenchmarkDataset,
   BudgetModelSettings,
@@ -50,7 +49,6 @@ import { ScenarioManagerBar } from './ScenarioManagerBar';
 interface BudgetSimulatorViewProps {
   datasetMode: DatasetMode;
   benchmarkDataset?: BenchmarkDataset;
-  isHistoricalSynthetic?: boolean;
   onSwitchToPlan: () => void;
   channelBudgets: Record<string, number>;
   budgetSettings: BudgetModelSettings;
@@ -80,7 +78,6 @@ interface BudgetSimulatorViewProps {
 export function BudgetSimulatorView({
   datasetMode,
   benchmarkDataset = DEFAULT_BENCHMARK_DATASET,
-  isHistoricalSynthetic = false,
   onSwitchToPlan,
   channelBudgets,
   budgetSettings,
@@ -433,8 +430,7 @@ export function BudgetSimulatorView({
           <p className="text-slate-700">
             Top-bar Dataset Switcher is on{' '}
             <strong className="font-semibold text-slate-900">
-              {benchmarkDataset.name} Historical Baseline
-              {isHistoricalSynthetic ? ` (${HISTORICAL_SYNTHETIC_FIDELITY_LABEL})` : ''}
+              CampusFest 2025 Historical Baseline
             </strong>
             . Changes here update the live{' '}
             <strong className="font-semibold text-slate-900">Mumbai 2026 Plan</strong>.

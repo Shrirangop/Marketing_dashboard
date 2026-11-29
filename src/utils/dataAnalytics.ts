@@ -282,10 +282,12 @@ function computeCoreMetrics(input: CoreMetricsInput) {
   });
 
   const verifiedAdmittedPeople = new Set<string>();
+  const attemptedPeople = new Set<string>();
   const deniedAttemptPeople = new Set<string>();
   const walkInSourceLabeledPeople = new Set<string>();
 
   for (const c of checkInsFiltered) {
+    attemptedPeople.add(c.person_id);
     const isVerifiedAdmit =
       c.result.trim().toLowerCase() === 'admitted' &&
       c.verification.trim().toLowerCase() === 'verified';
@@ -335,8 +337,8 @@ function computeCoreMetrics(input: CoreMetricsInput) {
     }
   }
 
-  // Gate losses: confirmed external people who attempted entry (denied) and were never verified admitted
-  for (const pid of deniedAttemptPeople) {
+  // Gate losses: confirmed external people who attempted entry (denied or unverified/pending) and were never verified admitted
+  for (const pid of attemptedPeople) {
     if (!verifiedAdmittedPeople.has(pid) && confirmedPeople.has(pid)) {
       const person = externalPeopleById.get(pid);
       const ch = person?.first_campaign_id

@@ -120,10 +120,10 @@ test('AI06–AI08: Unseen multi-filter composable queries, dated target versioni
   const tz = PROTECTED_ORIGINAL_DATASET.event.timezone;
 
   // Prepare two independent oracle counts directly from PROTECTED_ORIGINAL_DATASET
-  // Combo 1: External people first-attributed to Paid Social (CMP-02), registered in Feb 2025, verified admitted by 2025-04-12
+  // Combo 1: External people first-attributed to Paid Social (C02 / legacy CMP-02), registered in Feb 2025, verified admitted by 2025-04-12
   const paidPeopleFeb = new Set(
     PROTECTED_ORIGINAL_DATASET.people
-      .filter((p) => p.person_type === 'external' && p.first_campaign_id === 'CMP-02')
+      .filter((p) => p.person_type === 'external' && p.first_campaign_id === 'C02')
       .map((p) => p.person_id)
   );
   const regFebPeople = new Set(
@@ -164,10 +164,10 @@ test('AI06–AI08: Unseen multi-filter composable queries, dated target versioni
   assert.equal((q1.data.aggregates as Record<string, unknown>).distinctMatchedPeople, oracle1);
   assert.ok(oracle1 > 0);
 
-  // Combo 2: College Partnerships (CMP-04), registered 2025-01-16..2025-02-15, latest status confirmed as of 2025-03-14
+  // Combo 2: College Partnerships (C04 / legacy CMP-04), registered 2025-01-16..2025-02-15, latest status confirmed as of 2025-03-14
   const collegePeople = new Set(
     PROTECTED_ORIGINAL_DATASET.people
-      .filter((p) => p.person_type === 'external' && p.first_campaign_id === 'CMP-04')
+      .filter((p) => p.person_type === 'external' && p.first_campaign_id === 'C04')
       .map((p) => p.person_id)
   );
   const regJanFeb = PROTECTED_ORIGINAL_DATASET.registrations.filter((r) => {
@@ -220,11 +220,11 @@ test('AI06–AI08: Unseen multi-filter composable queries, dated target versioni
   assert.equal(cmpPeriods.ok, true);
   const pA = cmpPeriods.data.periodA as Record<string, unknown>;
   const pB = cmpPeriods.data.periodB as Record<string, unknown>;
-  assert.equal(pA.targetVersion, 'v1_initial');
+  assert.equal(pA.targetVersion, 'Attendee launch plan');
   assert.equal((pA.target as Record<string, unknown>).unique_external_visitors_goal, 1_800);
   assert.equal(pA.verifiedExternalAttendance, 0);
   assert.ok((pA.netMarketingSpendInr as number) < 274_000);
-  assert.equal(pB.targetVersion, 'v2_revised');
+  assert.equal(pB.targetVersion, 'Attendee revised plan');
   assert.equal((pB.target as Record<string, unknown>).unique_external_visitors_goal, 2_200);
   assert.equal(pB.verifiedExternalAttendance, 2_050);
   assert.equal(pB.netMarketingSpendInr, 274_000);
