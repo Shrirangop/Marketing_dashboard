@@ -399,6 +399,7 @@ export interface ActiveObservationInput {
   newVerifiedAttendees: number | null;
   provenance?: Extract<DataProvenance, 'simulated_active' | 'user_observed'>;
   sourceNote?: string;
+  mergeExisting?: boolean;
 }
 
 export function upsertActiveCampaignObservation(
@@ -465,23 +466,47 @@ export function upsertActiveCampaignObservation(
 
   const nowIso = new Date().toISOString();
   const provenance = input.provenance ?? 'user_observed';
+  const existingAgg = active.aggregateRecords ?? [];
+  const prevRecord = existingAgg.find(
+    (r) => r.campaign_id === input.campaignId && r.reporting_date === reportingDate
+  );
+  const shouldMerge = input.mergeExisting !== false && prevRecord !== undefined;
+
   const record: ActiveCampaignAggregateRecord = {
     campaign_id: input.campaignId,
     reporting_date: reportingDate,
-    net_spend_inr: input.netSpendInr,
-    impressions: impCheck.value,
-    clicks: clicksCheck.value,
-    reported_reach: reachCheck.value,
-    new_leads: leadsCheck.value,
-    new_registrations: regsCheck.value,
-    confirmed_count_eod: confCheck.value,
-    new_verified_attendees: attCheck.value,
+    net_spend_inr:
+      input.netSpendInr !== null
+        ? input.netSpendInr
+        : shouldMerge
+        ? prevRecord.net_spend_inr
+        : null,
+    impressions:
+      impCheck.value !== null ? impCheck.value : shouldMerge ? prevRecord.impressions : null,
+    clicks: clicksCheck.value !== null ? clicksCheck.value : shouldMerge ? prevRecord.clicks : null,
+    reported_reach:
+      reachCheck.value !== null ? reachCheck.value : shouldMerge ? prevRecord.reported_reach : null,
+    new_leads:
+      leadsCheck.value !== null ? leadsCheck.value : shouldMerge ? prevRecord.new_leads : null,
+    new_registrations:
+      regsCheck.value !== null ? regsCheck.value : shouldMerge ? prevRecord.new_registrations : null,
+    confirmed_count_eod:
+      confCheck.value !== null
+        ? confCheck.value
+        : shouldMerge
+        ? prevRecord.confirmed_count_eod
+        : null,
+    new_verified_attendees:
+      attCheck.value !== null
+        ? attCheck.value
+        : shouldMerge
+        ? prevRecord.new_verified_attendees
+        : null,
     provenance,
-    source_note: input.sourceNote?.trim() || undefined,
+    source_note: input.sourceNote?.trim() || (shouldMerge ? prevRecord.source_note : undefined),
     updated_at: nowIso,
   };
 
-  const existingAgg = active.aggregateRecords ?? [];
   const filteredAgg = existingAgg.filter(
     (r) => !(r.campaign_id === input.campaignId && r.reporting_date === reportingDate)
   );
@@ -570,7 +595,29 @@ export function computeActiveCampaignOverview(
   const eventStage = detectEventStage(asOfDate, eventStartDate, eventEndDate);
 
   const aggFiltered = aggAll.filter((r) => r.reporting_date <= asOfDate);
-  const aggKeySet = new Set(aggFiltered.map((r) => `${r.campaign_id}::${r.reporting_date}`));
+  const aggSpendKeys = new Set(
+    aggFiltered.filter((r) => r.net_spend_inr !== null).map((r) => `${r.campaign_id}::${r.reporting_date}`)
+  );
+  const aggImpKeys = new Set(
+    aggFiltered.filter((r) => r.impressions !== null).map((r) => `${r.campaign_id}::${r.reporting_date}`)
+  );
+  const aggClicksKeys = new Set(
+    aggFiltered.filter((r) => r.clicks !== null).map((r) => `${r.campaign_id}::${r.reporting_date}`)
+  );
+  const aggReachKeys = new Set(
+    aggFiltered.filter((r) => r.reported_reach !== null).map((r) => `${r.campaign_id}::${r.reporting_date}`)
+  );
+  const aggLeadsKeys = new Set(
+    aggFiltered.filter((r) => r.new_leads !== null).map((r) => `${r.campaign_id}::${r.reporting_date}`)
+  );
+  const aggRegsKeys = new Set(
+    aggFiltered.filter((r) => r.new_registrations !== null).map((r) => `${r.campaign_id}::${r.reporting_date}`)
+  );
+  const aggAttKeys = new Set(
+    aggFiltered
+      .filter((r) => r.new_verified_attendees !== null)
+      .map((r) => `${r.campaign_id}::${r.reporting_date}`)
+  );
 
   const externalPeople = new Set(
     active.people
@@ -585,12 +632,9 @@ export function computeActiveCampaignOverview(
       .filter((r) => r.campaign_id === camp.campaign_id)
       .sort((a, b) => a.reporting_date.localeCompare(b.reporting_date));
 
-    // Non-overlapping granular rows for this campaign
+    // Granular rows up to asOfDate; individual metrics overridden at (campaign_id, date) level
     const campDaily = active.dailyMarketing.filter(
-      (d) =>
-        d.campaign_id === camp.campaign_id &&
-        d.activity_date <= asOfDate &&
-        !aggKeySet.has(`${d.campaign_id}::${d.activity_date}`)
+      (d) => d.campaign_id === camp.campaign_id && d.activity_date <= asOfDate
     );
 
     const campPeople = active.people.filter((p) => {
@@ -598,14 +642,20 @@ export function computeActiveCampaignOverview(
         return false;
       }
       const d = extractLocalDateInTimeZone(p.first_seen_at, tz);
-      return d <= asOfDate && !aggKeySet.has(`${camp.campaign_id}::${d}`);
+      return d <= asOfDate && !aggLeadsKeys.has(`${camp.campaign_id}::${d}`);
     });
     const campPersonIds = new Set(campPeople.map((p) => p.person_id));
 
+    // For registrations, check campaign membership across all external people of this campaign
+    const allCampExternalPeople = new Set(
+      active.people
+        .filter((p) => p.first_campaign_id === camp.campaign_id && externalPeople.has(p.person_id))
+        .map((p) => p.person_id)
+    );
     const campRegs = active.registrations.filter((r) => {
-      if (!campPersonIds.has(r.person_id)) return false;
+      if (!allCampExternalPeople.has(r.person_id)) return false;
       const d = extractLocalDateInTimeZone(r.registered_at, tz);
-      return d <= asOfDate && !aggKeySet.has(`${camp.campaign_id}::${d}`);
+      return d <= asOfDate && !aggRegsKeys.has(`${camp.campaign_id}::${d}`);
     });
     const campRegPersonIds = new Set(campRegs.map((r) => r.person_id));
 
@@ -631,11 +681,11 @@ export function computeActiveCampaignOverview(
     const campVerified = new Set(
       active.checkIns
         .filter((c) => {
-          if (!campRegPersonIds.has(c.person_id)) return false;
+          if (!allCampExternalPeople.has(c.person_id)) return false;
           const d = extractLocalDateInTimeZone(c.occurred_at, tz);
           return (
             d <= asOfDate &&
-            !aggKeySet.has(`${camp.campaign_id}::${d}`) &&
+            !aggAttKeys.has(`${camp.campaign_id}::${d}`) &&
             c.result.trim().toLowerCase() === 'admitted' &&
             c.verification.trim().toLowerCase() === 'verified'
           );
@@ -654,13 +704,15 @@ export function computeActiveCampaignOverview(
         ? 'granular'
         : 'none';
 
-    const overlapSkipped =
-      active.dailyMarketing.filter(
-        (d) =>
-          d.campaign_id === camp.campaign_id &&
-          d.activity_date <= asOfDate &&
-          aggKeySet.has(`${d.campaign_id}::${d.activity_date}`)
-      ).length > 0;
+    const overlapSkipped = campDaily.some((d) => {
+      const k = `${d.campaign_id}::${d.activity_date}`;
+      return (
+        aggSpendKeys.has(k) ||
+        aggImpKeys.has(k) ||
+        aggClicksKeys.has(k) ||
+        aggReachKeys.has(k)
+      );
+    });
 
     const limitations: string[] = [];
     if (sourceGrain === 'aggregate_only') {
@@ -727,14 +779,23 @@ export function computeActiveCampaignOverview(
     }
 
     for (const d of campDaily) {
-      hasSpend = true;
-      spend += d.marketing_spend_inr;
-      hasImp = true;
-      impressions += d.impressions;
-      hasClicks = true;
-      clicks += d.clicks;
-      hasReach = true;
-      reach += d.reported_reach;
+      const k = `${d.campaign_id}::${d.activity_date}`;
+      if (!aggSpendKeys.has(k)) {
+        hasSpend = true;
+        spend += d.marketing_spend_inr;
+      }
+      if (!aggImpKeys.has(k)) {
+        hasImp = true;
+        impressions += d.impressions;
+      }
+      if (!aggClicksKeys.has(k)) {
+        hasClicks = true;
+        clicks += d.clicks;
+      }
+      if (!aggReachKeys.has(k)) {
+        hasReach = true;
+        reach += d.reported_reach;
+      }
     }
     if (campPeople.length > 0) {
       hasLeads = true;
@@ -1196,7 +1257,15 @@ export function computeActiveTrendSeries(params: {
   const aggFiltered = aggAll.filter(
     (r) => r.reporting_date <= effectiveEnd && matchingCids.has(r.campaign_id)
   );
-  const aggKeySet = new Set(aggFiltered.map((r) => `${r.campaign_id}::${r.reporting_date}`));
+  const aggSpendKeys = new Set(
+    aggFiltered.filter((r) => r.net_spend_inr !== null).map((r) => `${r.campaign_id}::${r.reporting_date}`)
+  );
+  const aggImpKeys = new Set(
+    aggFiltered.filter((r) => r.impressions !== null).map((r) => `${r.campaign_id}::${r.reporting_date}`)
+  );
+  const aggClicksKeys = new Set(
+    aggFiltered.filter((r) => r.clicks !== null).map((r) => `${r.campaign_id}::${r.reporting_date}`)
+  );
 
   const spendByDate = new Map<string, number>();
   const impByDate = new Map<string, number>();
@@ -1221,12 +1290,18 @@ export function computeActiveTrendSeries(params: {
 
   for (const row of active.dailyMarketing) {
     if (row.activity_date > effectiveEnd || !matchingCids.has(row.campaign_id)) continue;
-    if (aggKeySet.has(`${row.campaign_id}::${row.activity_date}`)) continue;
+    const k = `${row.campaign_id}::${row.activity_date}`;
     const d = row.activity_date;
-    spendByDate.set(d, (spendByDate.get(d) ?? 0) + row.marketing_spend_inr);
-    impByDate.set(d, (impByDate.get(d) ?? 0) + row.impressions);
-    hasClicksByDate.add(d);
-    clicksByDate.set(d, (clicksByDate.get(d) ?? 0) + row.clicks);
+    if (!aggSpendKeys.has(k)) {
+      spendByDate.set(d, (spendByDate.get(d) ?? 0) + row.marketing_spend_inr);
+    }
+    if (!aggImpKeys.has(k)) {
+      impByDate.set(d, (impByDate.get(d) ?? 0) + row.impressions);
+    }
+    if (!aggClicksKeys.has(k)) {
+      hasClicksByDate.add(d);
+      clicksByDate.set(d, (clicksByDate.get(d) ?? 0) + row.clicks);
+    }
   }
 
   // Build buckets

@@ -325,6 +325,7 @@ export function CampaignsView({
       newVerifiedAttendees: parseOptionalIntInput(obsAtt),
       provenance: obsProvenance,
       sourceNote: obsNote,
+      mergeExisting: false,
     });
     if (!res.ok) {
       setObsError(res.error ?? 'Invalid performance observation.');

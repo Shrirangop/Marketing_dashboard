@@ -505,3 +505,128 @@ test('DATA-03: Missing numerators return unavailable (null + reason) without fal
   assert.equal(rowZero.cprInr.status, 'unavailable');
   assert.equal(rowZero.cprInr.value, null);
 });
+
+test('CAM-01: Partial spend-only aggregate edit preserves granular leads/registrations and merges at the metric level', () => {
+  const base = createSimulatedActiveCampaign(DEFAULT_BENCHMARK_DATASET.id);
+  const created = createActiveCampaign(base, {
+    campaignName: 'Granular + Partial Spend',
+    channel: 'Partnerships',
+    ownerName: 'Rohan',
+    startDate: '2026-03-10',
+    deadline: '2026-04-15',
+    status: 'Running',
+    plannedBudgetInr: 50_000,
+    registrationTarget: 100,
+    attendanceTarget: 80,
+  });
+  assert.equal(created.ok, true);
+  const cid = created.createdCampaign!.campaign_id;
+
+  // Seed granular records on 2026-03-14: dailyMarketing + 100 leads + 60 registrations
+  let active = mutateActiveCampaign(created.nextActive, {
+    type: 'upsert_daily_marketing',
+    record: {
+      activity_id: 'CAM01-DM-1',
+      campaign_id: cid,
+      activity_date: '2026-03-14',
+      impressions: 10_000,
+      clicks: 250,
+      reported_reach: 8_000,
+      landing_page_sessions: 200,
+      registration_starts: 80,
+      marketing_spend_inr: 4_000,
+      platform: 'Partner Portal',
+    },
+  }).nextActive;
+
+  const people = Array.from({ length: 100 }, (_, i) => ({
+    person_id: `CAM01-P-${i}`,
+    person_name: `Person ${i}`,
+    person_type: 'external',
+    first_seen_at: '2026-03-14T10:00:00+05:30',
+    first_touch_channel: 'Partnerships',
+    first_touch_source: 'partner',
+    first_campaign_id: cid,
+    first_campaign_name: 'Granular + Partial Spend',
+    owner_name: 'Rohan',
+    owner_id: 'OWN-ROHAN',
+    provenance: 'user_observed' as const,
+  }));
+  const regs = Array.from({ length: 60 }, (_, i) => ({
+    registration_id: `CAM01-R-${i}`,
+    person_id: `CAM01-P-${i}`,
+    person_name: `Person ${i}`,
+    campaign_id: cid,
+    campaign_name: 'Granular + Partial Spend',
+    owner_name: 'Rohan',
+    owner_id: 'OWN-ROHAN',
+    registered_at: '2026-03-14T12:00:00+05:30',
+    latest_status: 'confirmed',
+    provenance: 'user_observed' as const,
+  }));
+  active = {
+    ...active,
+    people: [...active.people, ...people],
+    registrations: [...active.registrations, ...regs],
+  };
+
+  const summaryBefore = computeActiveCampaignSummary(active);
+
+  // Add a spend-only aggregate observation on the SAME (campaignId, date)
+  const partialSpend = upsertActiveCampaignObservation(active, {
+    campaignId: cid,
+    reportingDate: '2026-03-14',
+    netSpendInr: 7_500,
+    impressions: null,
+    clicks: null,
+    reportedReach: null,
+    newLeads: null,
+    newRegistrations: null,
+    confirmedCountEod: null,
+    newVerifiedAttendees: null,
+  });
+  assert.equal(partialSpend.ok, true);
+
+  const ov = computeActiveCampaignOverview(partialSpend.nextActive);
+  const row = ov.rows.find((r) => r.campaignId === cid)!;
+  assert.equal(row.actualSpendInr, 7_500);
+  assert.equal(row.identifiedLeads, 100);
+  assert.equal(row.registrations, 60);
+  assert.equal(row.impressions, 10_000);
+  assert.equal(row.clicks, 250);
+
+  const summaryAfter = computeActiveCampaignSummary(partialSpend.nextActive);
+  assert.equal(
+    summaryAfter.netMarketingSpendInr - summaryBefore.netMarketingSpendInr,
+    3_500
+  );
+  assert.equal(
+    summaryAfter.campaignIdentifiedExternalPeople,
+    summaryBefore.campaignIdentifiedExternalPeople
+  );
+  assert.equal(
+    summaryAfter.uniqueRegisteredExternalPeople,
+    summaryBefore.uniqueRegisteredExternalPeople
+  );
+
+  // Also test partial aggregate update on an existing aggregate date (ACT-CMP-02 on 2026-03-10)
+  const aggOnlySpendEdit = upsertActiveCampaignObservation(partialSpend.nextActive, {
+    campaignId: 'ACT-CMP-02',
+    reportingDate: '2026-03-10',
+    netSpendInr: 15_000,
+    impressions: null,
+    clicks: null,
+    reportedReach: null,
+    newLeads: null,
+    newRegistrations: null,
+    confirmedCountEod: null,
+    newVerifiedAttendees: null,
+  });
+  assert.equal(aggOnlySpendEdit.ok, true);
+  const paidRow = computeActiveCampaignOverview(aggOnlySpendEdit.nextActive).rows.find(
+    (r) => r.campaignId === 'ACT-CMP-02'
+  )!;
+  assert.equal(paidRow.actualSpendInr, 35_000); // 15k + 20k
+  assert.equal(paidRow.identifiedLeads, 430); // 150 + 280 preserved!
+  assert.equal(paidRow.registrations, 270); // 100 + 170 preserved!
+});

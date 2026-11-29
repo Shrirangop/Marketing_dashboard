@@ -598,15 +598,64 @@ export function computeActiveCampaignSummary(
   const cached = activeCache.get(cacheKey);
   if (cached) return cached;
 
-  // Authoritative reconciliation: aggregateRecords take precedence for matching (campaign_id, date)
+  // Authoritative reconciliation: aggregateRecords override at the individual metric level for matching (campaign_id, date)
   const aggList = (active.aggregateRecords ?? []).filter(
     (r) => r.reporting_date <= resolvedDate
   );
-  const aggKeySet = new Set(aggList.map((r) => `${r.campaign_id}::${r.reporting_date}`));
-
-  const nonOverlappingDaily = active.dailyMarketing.filter(
-    (d) => d.activity_date <= resolvedDate && !aggKeySet.has(`${d.campaign_id}::${d.activity_date}`)
+  const aggSpendKeys = new Set(
+    aggList.filter((r) => r.net_spend_inr !== null).map((r) => `${r.campaign_id}::${r.reporting_date}`)
   );
+  const aggImpKeys = new Set(
+    aggList.filter((r) => r.impressions !== null).map((r) => `${r.campaign_id}::${r.reporting_date}`)
+  );
+  const aggClicksKeys = new Set(
+    aggList.filter((r) => r.clicks !== null).map((r) => `${r.campaign_id}::${r.reporting_date}`)
+  );
+  const aggReachKeys = new Set(
+    aggList.filter((r) => r.reported_reach !== null).map((r) => `${r.campaign_id}::${r.reporting_date}`)
+  );
+  const aggLeadsKeys = new Set(
+    aggList.filter((r) => r.new_leads !== null).map((r) => `${r.campaign_id}::${r.reporting_date}`)
+  );
+  const aggRegsKeys = new Set(
+    aggList.filter((r) => r.new_registrations !== null).map((r) => `${r.campaign_id}::${r.reporting_date}`)
+  );
+  const aggAttKeys = new Set(
+    aggList
+      .filter((r) => r.new_verified_attendees !== null)
+      .map((r) => `${r.campaign_id}::${r.reporting_date}`)
+  );
+
+  const nonOverlappingDaily = active.dailyMarketing
+    .filter((d) => d.activity_date <= resolvedDate)
+    .map((d) => {
+      const k = `${d.campaign_id}::${d.activity_date}`;
+      return {
+        ...d,
+        marketing_spend_inr: aggSpendKeys.has(k) ? 0 : d.marketing_spend_inr,
+        impressions: aggImpKeys.has(k) ? 0 : d.impressions,
+        clicks: aggClicksKeys.has(k) ? 0 : d.clicks,
+        reported_reach: aggReachKeys.has(k) ? 0 : d.reported_reach,
+      };
+    });
+
+  const nonOverlappingPeople = active.people.filter((p) => {
+    const d = extractLocalDateInTimeZone(p.first_seen_at, tz);
+    return !aggLeadsKeys.has(`${p.first_campaign_id}::${d}`);
+  });
+  const personCampById = new Map(active.people.map((p) => [p.person_id, p.first_campaign_id]));
+  const nonOverlappingRegs = active.registrations.filter((r) => {
+    const cid = personCampById.get(r.person_id);
+    if (!cid) return true;
+    const d = extractLocalDateInTimeZone(r.registered_at, tz);
+    return !aggRegsKeys.has(`${cid}::${d}`);
+  });
+  const nonOverlappingCheckIns = active.checkIns.filter((c) => {
+    const cid = personCampById.get(c.person_id);
+    if (!cid) return true;
+    const d = extractLocalDateInTimeZone(c.occurred_at, tz);
+    return !aggAttKeys.has(`${cid}::${d}`);
+  });
 
   const core = computeCoreMetrics({
     eventName: active.eventName,
@@ -614,11 +663,11 @@ export function computeActiveCampaignSummary(
     currency: active.currency,
     campaigns: active.campaigns,
     dailyMarketing: nonOverlappingDaily,
-    people: active.people,
+    people: nonOverlappingPeople,
     engagement: active.engagement,
-    registrations: active.registrations,
+    registrations: nonOverlappingRegs,
     registrationHistory: active.registrationHistory,
-    checkIns: active.checkIns,
+    checkIns: nonOverlappingCheckIns,
     targets: [],
     asOfDate: resolvedDate,
   });
