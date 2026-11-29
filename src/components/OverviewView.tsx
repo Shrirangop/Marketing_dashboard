@@ -59,7 +59,7 @@ interface OverviewViewProps {
 
 type SortKey = 'id' | 'currentSpend' | 'projectedAttendees' | 'modelCredit' | 'projectedCpa' | 'spendSharePct';
 
-const FUNNEL_BAR_COLORS = ['#94A3B8', '#64748B', '#3B82F6', '#1D4ED8'];
+const FUNNEL_BAR_COLORS = ['#CBD5E1', '#94A3B8', '#64748B', '#1D4ED8'];
 
 export function OverviewView({
   datasetMode,
@@ -212,27 +212,22 @@ export function OverviewView({
       </div>
 
       {/* Primary KPI Strip + Live Campaign Actuals */}
-      <section aria-label="2026 Planning Model Forecast and Live Campaign Actuals" className="space-y-3">
+      <section aria-label="2026 Planning Model Forecast and Live Campaign Actuals" className="space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <h3 className="font-display text-xs font-semibold uppercase tracking-wider text-slate-700">
-              {isPlan ? '2026 Planning Model (assumption-based forecast)' : 'Historical Baseline KPIs'}
-            </h3>
-            {isPlan && (
-              <span className="px-2 py-0.5 text-[11px] font-medium rounded bg-amber-50 text-[#B45309] border border-amber-200">
-                2026 Planning Model (assumption-based forecast)
-              </span>
-            )}
-          </div>
+          <h3 className="font-display text-sm font-semibold text-slate-900">
+            {isPlan ? '2026 Planning Model (assumptions)' : 'Historical Baseline KPIs'}
+          </h3>
+          {isPlan && (
+            <span className="text-xs text-[#B45309] font-medium">
+              Assumption-based forecast · not observed actuals
+            </span>
+          )}
         </div>
 
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
-          <div
-            aria-label="Key Performance Indicators"
-            className={`${
-              isPlan && activeCampaignSummary ? 'xl:col-span-9' : 'xl:col-span-12'
-            } grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4`}
-          >
+        <div
+          aria-label="Key Performance Indicators"
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5"
+        >
         {/* KPI 1: Attendees */}
         <div className="bg-white border border-slate-200 rounded-md p-4 flex flex-col justify-between">
           <div className="flex items-center justify-between gap-2">
@@ -438,7 +433,7 @@ export function OverviewView({
         </div>
 
         {/* KPI 5: Execution Task Completion */}
-        <div className="bg-white border border-slate-200 rounded-md p-4 flex flex-col justify-between sm:col-span-2 xl:col-span-1">
+        <div className="bg-white border border-slate-200 rounded-md p-4 flex flex-col justify-between sm:col-span-2 lg:col-span-1">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-slate-500">
               Task Completion
@@ -478,71 +473,72 @@ export function OverviewView({
             </p>
           </div>
         </div>
-          </div>
+        </div>
 
-          {isPlan && activeCampaignSummary && (
-            <aside
-              aria-label="Live campaign actuals"
-              className="xl:col-span-3 bg-white border border-slate-200 rounded-md p-4 flex flex-col justify-between"
-            >
-              <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+        {isPlan && activeCampaignSummary && (
+          <aside
+            aria-label="Live campaign actuals"
+            className="bg-slate-50 border border-slate-200 border-l-4 border-l-slate-700 rounded-md px-4 py-3.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-200/80">
+              <div className="flex items-center gap-2">
                 <span className="text-xs font-semibold text-slate-900">
                   Live campaign actuals
                 </span>
                 <span className="text-[11px] font-medium text-[#B45309]">
-                  {activeCampaignSummary.isSimulated ? 'Simulated' : 'Observed'}
+                  · {activeCampaignSummary.isSimulated ? 'Simulated' : 'Observed'}
                 </span>
               </div>
-              <dl className="mt-2.5 grid grid-cols-2 sm:grid-cols-5 xl:grid-cols-2 gap-x-3 gap-y-2 text-xs">
-                <div>
-                  <dt className="text-[11px] text-slate-500">Actual Spend</dt>
-                  <dd className="font-mono-num font-semibold text-slate-900">
-                    {formatINR(activeCampaignSummary.netMarketingSpendInr)}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[11px] text-slate-500">Leads</dt>
-                  <dd className="font-mono-num font-semibold text-slate-900">
-                    {formatNumber(activeCampaignSummary.campaignIdentifiedExternalPeople)}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[11px] text-slate-500">Registrations</dt>
-                  <dd className="font-mono-num font-semibold text-slate-900">
-                    {formatNumber(activeCampaignSummary.uniqueRegisteredExternalPeople)}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[11px] text-slate-500">Confirmations</dt>
-                  <dd className="font-mono-num font-semibold text-slate-900">
-                    {formatNumber(activeCampaignSummary.currentlyConfirmedExternalPeople)}
-                  </dd>
-                </div>
-                <div className="col-span-2 sm:col-span-1 xl:col-span-2">
-                  <dt className="text-[11px] text-slate-500">CPR</dt>
-                  <dd className="font-mono-num font-semibold text-slate-900">
-                    {activeCampaignSummary.uniqueRegisteredExternalPeople > 0
-                      ? formatINR(
-                          activeCampaignSummary.netMarketingSpendInr /
-                            activeCampaignSummary.uniqueRegisteredExternalPeople
-                        )
-                      : 'Unavailable'}
-                  </dd>
-                </div>
-              </dl>
-              <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
-                <span className="text-slate-500">Updates from Campaigns</span>
+              <div className="flex items-center gap-3 text-xs">
+                <span className="text-slate-500 hidden sm:inline">Updates from Campaigns</span>
                 <button
                   type="button"
                   onClick={() => onNavigate('campaigns')}
                   className="text-[#1D4ED8] font-medium hover:underline"
                 >
-                  Edit →
+                  Edit in Campaigns →
                 </button>
               </div>
-            </aside>
-          )}
-        </div>
+            </div>
+            <dl className="mt-3 grid grid-cols-2 sm:grid-cols-5 gap-4 text-xs">
+              <div>
+                <dt className="text-[11px] text-slate-500">Actual Spend</dt>
+                <dd className="mt-0.5 font-mono-num text-base font-semibold text-slate-900">
+                  {formatINR(activeCampaignSummary.netMarketingSpendInr)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-slate-500">Leads</dt>
+                <dd className="mt-0.5 font-mono-num text-base font-semibold text-slate-900">
+                  {formatNumber(activeCampaignSummary.campaignIdentifiedExternalPeople)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-slate-500">Registrations</dt>
+                <dd className="mt-0.5 font-mono-num text-base font-semibold text-slate-900">
+                  {formatNumber(activeCampaignSummary.uniqueRegisteredExternalPeople)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-slate-500">Confirmations</dt>
+                <dd className="mt-0.5 font-mono-num text-base font-semibold text-slate-900">
+                  {formatNumber(activeCampaignSummary.currentlyConfirmedExternalPeople)}
+                </dd>
+              </div>
+              <div className="col-span-2 sm:col-span-1">
+                <dt className="text-[11px] text-slate-500">CPR</dt>
+                <dd className="mt-0.5 font-mono-num text-base font-semibold text-slate-900">
+                  {activeCampaignSummary.uniqueRegisteredExternalPeople > 0
+                    ? formatINR(
+                        activeCampaignSummary.netMarketingSpendInr /
+                          activeCampaignSummary.uniqueRegisteredExternalPeople
+                      )
+                    : 'Unavailable'}
+                </dd>
+              </div>
+            </dl>
+          </aside>
+        )}
       </section>
 
       {/* Analytical Split: Funnel Chart + Lift Bridge / Historical Audit */}
@@ -552,7 +548,7 @@ export function OverviewView({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-100">
             <div>
               <h3 className="font-display text-sm font-semibold text-slate-900">
-                Campaign Registration-to-Check-in Funnel (Excl. Walk-ins)
+                Where registrants drop off
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
                 Unique campaign leads → registrations → confirmations → registered verified (+ {formatNumber(summary.walkInAttendees)} walk-ins separate)
@@ -563,7 +559,7 @@ export function OverviewView({
                 isPlan ? 'text-[#B45309]' : 'text-[#15803D]'
               }`}
             >
-              {isPlan ? '2026 Planning Model (assumption-based forecast)' : 'Sourced (2025 Actuals)'}
+              {isPlan ? '2026 Planning Model' : 'Sourced (2025 Actuals)'}
             </span>
           </div>
 
@@ -711,7 +707,7 @@ export function OverviewView({
                 <div className="flex items-start justify-between gap-2 pb-4 border-b border-slate-100">
                   <div>
                     <h3 className="font-display text-sm font-semibold text-slate-900">
-                      Sequential Lift Bridge ({formatNumber(histTotalAttendees)} → {formatNumber(summary.attendees, 1)})
+                      How 2026 reaches {formatNumber(summary.attendees, 1)} attendees (from {formatNumber(histTotalAttendees)})
                     </h3>
                     <p className="text-xs text-slate-500 mt-0.5">
                       {formatSignedNumber(summary.deltaVsHistorical, 1)} net attendees vs historical baseline
