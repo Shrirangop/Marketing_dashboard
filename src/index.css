@@ -9,8 +9,9 @@
 
   body {
     font-family: var(--font-sans);
-    background-color: #F7F8FA;
+    background-color: #F8FAFC;
     color: #0F172A;
+    font-variant-numeric: tabular-nums;
   }
 
   h1, h2, h3, h4, .font-display {

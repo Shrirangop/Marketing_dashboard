@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { motion, MotionConfig } from 'motion/react';
 import { BudgetSimulatorView } from './components/BudgetSimulatorView';
 import { CampaignsView } from './components/CampaignsView';
 import { CopilotPanel } from './components/CopilotPanel';
@@ -868,7 +869,8 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex bg-[#F7F8FA] text-[#0F172A]">
+    <MotionConfig reducedMotion="user">
+    <div className="min-h-screen flex bg-[#F8FAFC] text-[#0F172A]">
       <Sidebar
         activeView={activeView}
         onSelectView={(v) => {
@@ -900,7 +902,13 @@ export default function App() {
           hasCustomEdits={hasCustomEdits}
         />
 
-        <main className="flex-1 w-full max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
+        <main className="flex-1 w-full max-w-[1360px] mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-6">
+          <motion.div
+            key={`${activeView}-${state.datasetMode}`}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.18, ease: 'easeOut' }}
+          >
           {activeView === 'overview' && (
             <OverviewView
               datasetMode={state.datasetMode}
@@ -996,6 +1004,7 @@ export default function App() {
               onDeleteTask={handleDeleteTask}
             />
           )}
+          </motion.div>
         </main>
       </div>
 
@@ -1037,5 +1046,6 @@ export default function App() {
         onConfirm={handleConfirmReset}
       />
     </div>
+    </MotionConfig>
   );
 }

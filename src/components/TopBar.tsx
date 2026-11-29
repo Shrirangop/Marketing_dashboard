@@ -39,8 +39,8 @@ export function TopBar({
   hasCustomEdits,
 }: TopBarProps) {
   return (
-    <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-slate-200">
-      <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+    <header className="sticky top-0 z-30 bg-white border-b border-slate-200">
+      <div className="max-w-[1360px] mx-auto px-3 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
         {/* Left Zone: Mobile drawer trigger + Breadcrumb */}
         <div className="flex items-center gap-2.5 min-w-0">
           <button
@@ -109,7 +109,7 @@ export function TopBar({
             id="mobile-dataset-select"
             value={datasetMode}
             onChange={(e) => onChangeDataset(e.target.value as DatasetMode)}
-            className="md:hidden h-9 px-2 text-xs font-medium text-slate-800 bg-slate-100 border border-slate-200 rounded-md max-w-[168px] truncate focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1D4ED8]"
+            className="md:hidden h-8 px-2 text-xs font-medium text-slate-800 bg-slate-100 border border-slate-200 rounded-md max-w-[132px] truncate focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1D4ED8]"
           >
             <option value="plan_2026">Active Plan ({baseTarget.toLocaleString('en-US')})</option>
             <option value="historical_2025">Historical ({histAttendees.toLocaleString('en-US')})</option>
@@ -118,23 +118,25 @@ export function TopBar({
           <button
             type="button"
             onClick={onOpenDataManager}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 h-9 text-xs font-medium rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
+            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 h-8 sm:h-9 text-xs font-medium rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
           >
-            <Database className="w-3.5 h-3.5 text-[#1D4ED8] shrink-0" />
-            <span>Data Manager</span>
+            <Database className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+            <span className="hidden sm:inline">Data Manager</span>
+            <span className="sm:hidden">Data</span>
           </button>
 
           <button
             type="button"
             onClick={onRequestReset}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 h-9 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] ${
+            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 h-8 sm:h-9 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] ${
               hasCustomEdits
                 ? 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50 hover:border-slate-400'
                 : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900'
             }`}
           >
             <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-            <span>Reset Data</span>
+            <span className="hidden sm:inline">Reset Data</span>
+            <span className="sm:hidden">Reset</span>
           </button>
         </div>
       </div>
