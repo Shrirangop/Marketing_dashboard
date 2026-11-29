@@ -83,6 +83,19 @@ export function OverviewView({
 
   const isPlan = datasetMode === 'plan_2026';
 
+  const sortedChannels = useMemo(() => {
+    const copy = [...channels];
+    copy.sort((a, b) => {
+      const valA = a[sortKey] ?? Number.MAX_SAFE_INTEGER;
+      const valB = b[sortKey] ?? Number.MAX_SAFE_INTEGER;
+      if (typeof valA === 'string' && typeof valB === 'string') {
+        return sortAsc ? valA.localeCompare(valB) : valB.localeCompare(valA);
+      }
+      return sortAsc ? Number(valA) - Number(valB) : Number(valB) - Number(valA);
+    });
+    return copy;
+  }, [channels, sortKey, sortAsc]);
+
   if (!isPlan && historicalDataset) {
     return (
       <HistoricalOverviewPanel
@@ -106,19 +119,6 @@ export function OverviewView({
       setSortAsc(key === 'id' || key === 'projectedCpa');
     }
   };
-
-  const sortedChannels = useMemo(() => {
-    const copy = [...channels];
-    copy.sort((a, b) => {
-      const valA = a[sortKey] ?? Number.MAX_SAFE_INTEGER;
-      const valB = b[sortKey] ?? Number.MAX_SAFE_INTEGER;
-      if (typeof valA === 'string' && typeof valB === 'string') {
-        return sortAsc ? valA.localeCompare(valB) : valB.localeCompare(valA);
-      }
-      return sortAsc ? Number(valA) - Number(valB) : Number(valB) - Number(valA);
-    });
-    return copy;
-  }, [channels, sortKey, sortAsc]);
 
   const activeStage = funnel[selectedStageIndex] ?? funnel[funnel.length - 1];
 
